@@ -48,6 +48,7 @@ interface Config {
     elevenlabs: string;
     groq: string;
     gemini: string;
+    openrouter: string;
   };
   
   // LiveKit
@@ -159,6 +160,7 @@ const config: Config = {
     elevenlabs: process.env.ELEVENLABS_API_KEY || '',
     groq: process.env.GROQ_API_KEY || '',
     gemini: process.env.GEMINI_API_KEY || '',
+    openrouter: process.env.OPENROUTER_API_KEY || '',
   },
   
   livekit: {
