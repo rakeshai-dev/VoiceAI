@@ -56,6 +56,7 @@ import { mountStudio } from './routes/studio';
 
 const app = express();
 const server = createServer(app);
+app.set('trust proxy', 1);
 
 // Recordings directory
 const recordingsDir = dataPath('recordings');
@@ -67,12 +68,32 @@ if (!fs.existsSync(recordingsDir)) {
 const pipelineManager = new PipelineManager();
 
 // Middleware
+const allowedCorsOrigins = config.corsOrigin === '*'
+  ? []
+  : config.corsOrigin.split(',').map(origin => origin.trim()).filter(Boolean);
+
 app.use(helmet({
   crossOriginEmbedderPolicy: false,
-  contentSecurityPolicy: false,
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'"],
+      styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+      fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+      imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+      mediaSrc: ["'self'", 'data:', 'blob:'],
+      connectSrc: ["'self'", 'ws:', 'wss:', 'https:'],
+    },
+  },
 }));
 app.use(cors({
-  origin: config.corsOrigin,
+  origin: (origin, callback) => {
+    if (!origin || config.corsOrigin === '*' || allowedCorsOrigins.includes(origin)) {
+      callback(null, true);
+    } else {
+      callback(new Error('Not allowed by CORS'));
+    }
+  },
   credentials: true,
 }));
 app.use(compression());

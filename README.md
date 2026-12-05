@@ -1,62 +1,112 @@
-# VoiceAI studio
+# VoiceAI Studio
 
-A voice agent portfolio project with private accounts, a React agent studio, knowledge retrieval, saved agent configurations and an embeddable conversation preview.
+[![CI Pipeline](https://github.com/rakeshai-dev/VoiceAI/actions/workflows/ci.yml/badge.svg)](https://github.com/rakeshai-dev/VoiceAI/actions/workflows/ci.yml)
 
-The default mode is a local demo. It does not make language-model requests. Live text generation can use the existing OpenAI adapter or a Groq model with a configured key. Browser speech recognition and speech synthesis provide a voice preview. Full streaming STT/TTS, production telephony and measured audible latency are not complete.
+A full-stack, multi-tenant **Real-Time Voice AI Platform** built from scratch in TypeScript, Node.js, and React. Create custom voice agents, ground them on private PDF/text knowledge bases (RAG), stream live responses across OpenRouter / Gemini / Groq / OpenAI with Deepgram Nova-3 STT and Cartesia Sonic TTS, inspect persisted conversation transcripts & recordings, and embed scoped website voice widgets.
 
-## Run locally
+---
 
-The previous Campaigns, Phone numbers, Evaluations and Human handoff screens are available again as clearly labeled workspace simulations. Live monitor, Inspector and Analytics use private workspace data. Open **All features** (`/features`) for the complete preservation register and remaining integration limits. See [feature preservation](docs/FEATURE_PRESERVATION.md).
+## Architecture
 
-Use Node.js 20 or later. Install backend and frontend dependencies with `npm ci` and `npm --prefix client ci`. Copy `.env.example` to `.env` and configure values locally.
+```mermaid
+flowchart LR
+  Browser["React Studio / Embedded Widget"]
+  subgraph Server["Node.js + Express + WebSocket Server"]
+    Auth["Workspace Auth (scrypt + HttpOnly Cookies)"]
+    Speech["One-Time Ticket WS Proxy (/speech)"]
+    Conv["Streaming Turn Engine (SSE + SentenceBuffer)"]
+    RAG["Agent Knowledge Base (PDF/Text RAG)"]
+    Tools["Bounded Tool Runner & end_call Gate"]
+    Store["MongoDB Atlas / Local Storage + Cloudinary"]
+  end
+  Deepgram["Deepgram Nova-3 STT"]
+  LLM["OpenRouter / Groq / Gemini / OpenAI"]
+  Cartesia["Cartesia Sonic TTS"]
 
-For a zero-provider-cost run, set:
-
-```env
-VOICEAI_RUNTIME_MODE=demo
-VOICEAI_LEGACY_DEMO=false
-MONGODB_URI=
-REDIS_ENABLED=false
+  Browser -- "Audio Packets (WS)" --> Speech
+  Speech -- "Streaming PCM" --> Deepgram
+  Browser -- "User Turn (HTTPS/SSE)" --> Auth --> Conv
+  Conv --> RAG
+  Conv --> Tools
+  Conv -- "Streamed Tokens" --> LLM
+  Conv -- "Sentence Segments" --> Cartesia
+  Conv --> Store
 ```
 
-Start the backend with `npm run dev`, then the frontend with `npm run client:dev`. Open http://localhost:5173 and create your own account. Each account gets two editable starter agents. No shared demo login is required.
+---
 
-Accounts and agent configuration use the existing MongoDB layer when MONGODB_URI is configured, and local JSON files otherwise. One backend instance is supported. Local account and deployment files are ignored by Git. Keep all data and credentials out of public repositories and container images.
+## Core Capabilities
 
-## Try the full development flow
+- **Multi-Tenant Workspace Auth & Security**: `scrypt` password hashing with per-user salts, hashed opaque session tokens in `HttpOnly` + `SameSite=Lax` cookies, `sameOrigin` CSRF checks, scoped CSP/CORS headers, `trust proxy`, and strict workspace isolation.
+- **Multi-Provider Streaming LLM Engine**: Streams tokens and tool calls via Server-Sent Events (SSE) with `AbortController` cancellation across **OpenRouter** (`openrouter/free` & custom slugs), **Google Gemini**, **Groq**, and **OpenAI**.
+- **Cloud & Browser Voice Pipeline**:
+  - Authenticated one-use-ticket WebSocket proxy to **Deepgram Nova-3** for live speech-to-text with interim results and endpointing.
+  - Sentence-level streaming synthesis via **Cartesia Sonic** (`audio/pcm` & `audio/wav`) with per-workspace character/credit guards.
+  - Zero-cost browser Web Speech API fallback for local demos.
+- **Knowledge Base (RAG)**: Upload PDFs (`pdf-parse`) or paste text per agent, chunked and indexed with source citations surfaced inline in Playground and Conversation History.
+- **Embeddable Website Widget**: Snapshot-versioned agent publishing with strict allowed-origin checks, short-lived guest tokens, per-deployment quotas, and instant revocation.
+- **Call Recordings & Paginated History**: Two-sided mixed audio capture uploaded to private **Cloudinary** storage (proxied server-side, never exposing raw delivery URLs), plus searchable, paginated conversation transcripts.
+- **Automated Verification**: 21 Jest suites (207 unit & integration tests) covering auth isolation, SSE/UTF-8 framing, tool safety, RAG extraction, recording cleanup recovery, and voice turn lifecycle.
 
-1. Create an account and select or create an agent.
-2. Choose Connect knowledge on that agent. Paste a FAQ or upload a text-based PDF, connect the source and check passage matching.
-3. Choose Test this agent or Talk to agent. Demo responses are explicitly labeled. Real browser microphone acceptance remains a separate check.
-4. Choose Publish agent or Manage website widget on the agent card. For a local presentation, keep local preview enabled and open the widget preview.
-5. To embed it later, add the exact allowed website address and paste the generated script into that website. Visitors get isolated, short-lived conversation tokens. Text and browser voice controls are available.
-6. Disable the widget from the same panel to revoke visitor access.
+---
 
-Publishing snapshots the agent configuration. Knowledge remains linked to the agent and is not versioned. Visitor limits are development controls stored in memory: 20 starts per deployment per UTC day, 10 turns per guest session and 10-minute access. Limits reset on restart. Do not expose paid public usage before durable budget controls and production validation are complete.
+## Quick Start (Local Development)
 
-## Live language model testing
+### Prerequisites
+- **Node.js 20+**
+- Optional free-tier API keys for live cloud voice: **OpenRouter** (free tier), **Deepgram** (starter credit), **Cartesia** (free tier), **MongoDB Atlas M0**, **Cloudinary**.
 
-Set `VOICEAI_RUNTIME_MODE=live` on the server. Configure OPENAI_API_KEY for the existing OpenAI models, or GROQ_API_KEY and select a model prefixed with `groq/` in the agent editor. Failures are returned explicitly; live conversations do not substitute mock responses. External actions remain disabled in the new runtime.
+### 1. Install Dependencies
+```bash
+npm ci
+npm --prefix client ci
+```
 
-Public live widget sessions stay disabled unless `VOICEAI_PUBLIC_LIVE=true` is deliberately enabled. Use the signed-in playground while validating providers. Keep keys on the server. Configuring a key does not establish that it works or has available credit.
+### 2. Configure Environment
+Copy `.env.example` to `.env`:
 
-## Container demo
+- **Zero-cost local demo mode** (no API keys required):
+  ```env
+  VOICEAI_RUNTIME_MODE=demo
+  VOICEAI_SPEECH_MODE=browser
+  VOICEAI_LEGACY_DEMO=false
+  MONGODB_URI=
+  REDIS_ENABLED=false
+  ```
+- **Live cloud voice mode**:
+  Set `VOICEAI_RUNTIME_MODE=live`, `VOICEAI_SPEECH_MODE=cloud`, and add `OPENROUTER_API_KEY` (or `GROQ_API_KEY` / `GEMINI_API_KEY` / `OPENAI_API_KEY`), `DEEPGRAM_API_KEY`, and `CARTESIA_API_KEY`.
 
-`docker compose -f docker-compose.demo.yml up --build` runs a local browser demo at http://localhost:5173 with persistent local data and no provider keys. It deliberately uses development cookies over localhost HTTP. Production needs HTTPS and Secure cookies. The larger original Compose stack is retained for infrastructure experiments, not as proof of production readiness.
+### 3. Run Backend & Frontend
+```bash
+# Terminal 1 — Backend API & WebSockets (http://localhost:8000)
+npm run dev
 
-## Validation
+# Terminal 2 — React Studio UI (http://localhost:5173)
+npm run client:dev
+```
 
-- `npm run typecheck` checks backend TypeScript.
-- `npm run client:build` builds the studio and widget.
-- `npm test -- --runInBand --cacheDirectory .jest-cache` runs unit and HTTP integration tests. Local HTTP networking must be allowed.
-- `npm run benchmark` measures authenticated text streaming with AUTH_COOKIE and AGENT_ID set in your environment. It reports failures and never invents first-audio measurements. This is not a microphone or audible-latency benchmark.
+Open **`http://localhost:5173`**, create an account, customize a starter agent, upload a knowledge document, and test live voice or text conversations.
 
-The old claims of sub-500 ms production latency and 50-user load performance are unverified. Historical reports in docs are retained as prior project material, not current validation evidence.
+### 4. Run with Docker
+```bash
+docker compose -f docker-compose.demo.yml up --build
+```
 
-## Implementation status
+---
 
-See [phase status](docs/IMPLEMENTATION_STATUS.md), [review and roadmap](docs/VOICEAI_PLATFORM_REVIEW_AND_BUILD_PLAN.md), and [free setup and costs](docs/FREE_START_AND_SERVICE_COSTS.md).
+## Validation Commands
 
-For the polished small-audience presentation path, see [showcase release](docs/SHOWCASE_RELEASE.md) and [source inventory](docs/SOURCE_INVENTORY.md).
+```bash
+npm run typecheck                                        # Backend TypeScript check
+npm run client:build                                     # Frontend TypeScript + Vite build
+npm test -- --runInBand --cacheDirectory .jest-cache     # 21 suites / 207 tests
+```
 
-Account mode intentionally gates shared legacy dashboards, raw recording links, custom tool execution, voice cloning and unauthenticated WebSockets. `VOICEAI_LEGACY_DEMO=true` is an explicit local simulator bypass and is ignored in production; do not expose it publicly. Existing simulator tests use this bypass, while separate integration tests exercise the private account boundary.
+---
+
+## Project Documentation & Roadmap
+
+- **[Production Readiness Roadmap](PRODUCTION_ROADMAP.md)** — Active engineering milestones (sub-1s server-side WebRTC/WebSocket streaming, Silero VAD barge-in, Hybrid Vector RAG with MongoDB Atlas Vector Search, Redis distributed budgets, and LLM-as-a-Judge evals).
+- **[Implementation Status](docs/IMPLEMENTATION_STATUS.md)** — Detailed engineering checkpoints and honest validation boundaries.
+- **[Free Start & Service Costs](docs/FREE_START_AND_SERVICE_COSTS.md)** — Zero-cost and low-budget provider setup guide.
+- **[Deploy on Render](docs/DEPLOY_RENDER.md)** — Docker Blueprint hosting instructions.

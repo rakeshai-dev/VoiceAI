@@ -148,7 +148,14 @@ const config: Config = {
   },
   
   jwt: {
-    secret: process.env.JWT_SECRET || 'your-super-secret-jwt-key-change-in-production',
+    secret: (() => {
+      const secret = process.env.JWT_SECRET?.trim() || '';
+      const insecureDefault = 'your-super-secret-jwt-key-change-in-production';
+      if (process.env.NODE_ENV === 'production' && (!secret || secret === insecureDefault || secret.length < 32)) {
+        throw new Error('JWT_SECRET must be set to a strong secret (at least 32 characters) in production.');
+      }
+      return secret || insecureDefault;
+    })(),
     expiresIn: process.env.JWT_EXPIRES_IN || '15m',
     refreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
   },
