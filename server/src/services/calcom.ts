@@ -4,12 +4,13 @@ import { z } from 'zod';
 import { dataPath } from '../config/storage';
 import { MongoRecordModel } from '../models/base';
 import { PersistentStore } from './database';
+import { decryptSecret, encryptSecret } from './secrets_crypto';
 
 const calcomSchema = z.object({
   id: z.string().min(1),
   workspace_id: z.string().min(1),
   agent_id: z.string().min(1),
-  api_key: z.string().min(8).max(300),
+  api_key: z.string().min(8).max(600),
   event_type_id: z.number().int().positive(),
   time_zone: z.string().min(2).max(80),
   updated_at: z.number(),
@@ -49,6 +50,12 @@ function mutate(op: () => void) {
 const keyFor = (workspace: string, agentId: string) => `${workspace}:${agentId}`;
 
 export function getCalcomRecord(workspace: string, agentId: string): CalcomConfigRecord | undefined {
+  const stored = configs.find(c => c.workspace_id === workspace && c.agent_id === agentId);
+  if (!stored) return undefined;
+  return { ...stored, api_key: decryptSecret(stored.api_key) };
+}
+
+export function getCalcomStoredRecord(workspace: string, agentId: string): CalcomConfigRecord | undefined {
   return configs.find(c => c.workspace_id === workspace && c.agent_id === agentId);
 }
 
@@ -76,7 +83,7 @@ export async function saveCalcomConfig(
     id,
     workspace_id: workspace,
     agent_id: agentId,
-    api_key: input.api_key.trim(),
+    api_key: encryptSecret(input.api_key.trim()),
     event_type_id: Number(input.event_type_id),
     time_zone: (input.time_zone || 'Asia/Kolkata').trim(),
     updated_at: Date.now(),

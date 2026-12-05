@@ -9,6 +9,7 @@ import { pagedHistory, historyRecord, voiceTimingSchema, saveVoiceTiming } from 
 import { startRecording, uploadRecording, recordingBody, playRecording, deleteRecording } from './recordings';
 import { recordingSummary } from '../services/recordings';
 import { requireWorkspace, sameOrigin } from '../middleware/workspace';
+import { workspaceRateLimit } from '../middleware/rateLimit';
 const router = Router();
 router.post('/:id/recording/start', requireWorkspace, sameOrigin, startRecording);
 router.post('/:id/recording', requireWorkspace, sameOrigin, recordingBody, uploadRecording);
@@ -60,7 +61,7 @@ export const timingHandler = asyncHandler(async (req: Request, res: Response) =>
   res.status(saved ? 200 : 404).json({ success: saved });
 });
 router.post('/:id/timing', requireWorkspace, sameOrigin, timingHandler);
-router.post('/:id/turn', turnHandler);
+router.post('/:id/turn', workspaceRateLimit({ name: 'conversation_turn', maxRequests: 60, windowMs: 60_000 }), turnHandler);
 router.post('/:id/interrupt', (req, res) => res.status(interruptConversation(workspaceId(req)!, req.params.id) ? 200 : 404).json({ success: true }));
 router.delete('/:id', (req, res) => res.status(closeConversation(workspaceId(req)!, req.params.id) ? 200 : 404).json({ success: true }));
 export default router;

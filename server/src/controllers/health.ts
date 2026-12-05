@@ -1,6 +1,8 @@
 import { Request, Response } from 'express';
 import { asyncHandler } from '../middleware/errorHandler';
 import { databaseStatus } from '../services/database';
+import { livekitStatus } from '../services/livekit';
+import config from '../config';
 
 export const healthCheck = asyncHandler(async (req: Request, res: Response) => {
   res.json({
@@ -13,14 +15,19 @@ export const healthCheck = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const readinessCheck = asyncHandler(async (req: Request, res: Response) => {
-  // Check database connection, redis connection, etc.
+  const dbState = await databaseStatus();
   const checks = {
-    database: await databaseStatus(),
-    redis: 'ok',
-    services: 'ok',
+    database: dbState,
+    livekit: livekitStatus().configured ? 'configured' : 'disabled',
+    stt_deepgram: config.apiKeys.deepgram ? 'configured' : 'disabled',
+    tts_cartesia: config.apiKeys.cartesia ? 'configured' : 'disabled',
+    tts_sarvam: config.apiKeys.sarvam ? 'configured' : 'disabled',
+    llm: (config.apiKeys.openrouter || config.apiKeys.openai || config.apiKeys.gemini || config.apiKeys.groq)
+      ? 'configured'
+      : 'disabled',
   };
 
-  const allHealthy = Object.values(checks).every(status => status === 'ok' || status === 'disabled');
+  const allHealthy = dbState === 'ok' || dbState === 'disabled';
 
   res.status(allHealthy ? 200 : 503).json({
     status: allHealthy ? 'ready' : 'not_ready',

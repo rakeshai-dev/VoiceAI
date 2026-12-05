@@ -9,6 +9,7 @@ import { evalEngine } from '../services/evals';
 import { asyncHandler } from '../middleware/errorHandler';
 import { workspaceId } from '../middleware/workspace';
 import { getAgentById, ownsAgent } from './agents';
+import { workspaceRateLimit } from '../middleware/rateLimit';
 import { runLiveAgentEval } from '../services/live_evals';
 
 const router = Router();
@@ -97,6 +98,7 @@ const liveEvalSchema = z.object({
 // POST execute real live agent evaluation against actual LLM + Hybrid RAG
 router.post(
   '/run-live',
+  workspaceRateLimit({ name: 'live_eval', maxRequests: 10, windowMs: 60_000 }),
   asyncHandler(async (req: Request, res: Response) => {
     const parsed = liveEvalSchema.safeParse(req.body);
     if (!parsed.success) {

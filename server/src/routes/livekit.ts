@@ -4,6 +4,7 @@ import { z } from 'zod';
 import config from '../config';
 import { asyncHandler } from '../middleware/errorHandler';
 import { requireWorkspace, sameOrigin, workspaceId } from '../middleware/workspace';
+import { workspaceRateLimit } from '../middleware/rateLimit';
 import { findAgentByIdOrPrefix, getAgentById, ownsAgent } from './agents';
 import { attachLiveKitSipNumber, createLiveKitRoomToken, deleteLiveKitSipTrunk, dialLiveKitSipCall, listLiveKitSipTrunks, livekitStatus } from '../services/livekit';
 import { closeConversation, conversationTurn, createConversation, findConversation, persistConversationStart } from '../services/conversations';
@@ -226,7 +227,7 @@ router.post('/token', asyncHandler(async (req: Request, res: Response) => {
   res.status(201).json({ success: true, ...issued, agent_id: agent.id, agent_name: agent.name });
 }));
 
-router.post('/sip/call', asyncHandler(async (req: Request, res: Response) => {
+router.post('/sip/call', workspaceRateLimit({ name: 'sip_outbound_call', maxRequests: 20, windowMs: 60_000 }), asyncHandler(async (req: Request, res: Response) => {
   const status = livekitStatus();
   if (!status.configured) {
     return res.status(503).json({ success: false, error: { message: 'LiveKit Cloud is not configured on the server.' } });

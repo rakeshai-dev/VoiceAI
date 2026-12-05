@@ -1,6 +1,7 @@
 import speechRoutes, { handleSpeechUpgrade } from './routes/speech';
 import workspaceToolsRoutes, { privatePhoneRouter, privateCalendarRouter } from './routes/workspace_tools';
 import { dataPath } from './config/storage';
+import crypto from 'crypto';
 import express from 'express';
 import { createServer } from 'http';
 import { WebSocketServer } from 'ws';
@@ -102,6 +103,14 @@ app.use(compression());
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 app.use('/recordings', (req, res, next) => legacyDemo() ? next() : res.sendStatus(404), express.static(recordingsDir));
+app.use((req, res, next) => {
+  const incoming = typeof req.headers['x-request-id'] === 'string' && /^[a-zA-Z0-9_-]{8,64}$/.test(req.headers['x-request-id'])
+    ? req.headers['x-request-id']
+    : crypto.randomUUID();
+  (req as any).requestId = incoming;
+  res.setHeader('X-Request-Id', incoming);
+  next();
+});
 app.use(morgan('combined', { stream: morganStream }));
 
 // Rate limiting
@@ -113,6 +122,7 @@ app.post('/api/playground/test', rateLimiter({ prefix: 'playground', windowMs: 6
 
 // Routes
 app.use('/health', healthRoutes);
+app.use('/api/health', healthRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/public', publicRoutes);
 app.use('/api', platformAccess);

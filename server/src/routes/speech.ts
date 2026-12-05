@@ -14,6 +14,7 @@ import { performance } from 'perf_hooks';
 import { requireWorkspace, sameOrigin, workspaceId } from '../middleware/workspace';
 import { accountForToken } from '../services/accounts';
 import { asyncHandler } from '../middleware/errorHandler';
+import { workspaceRateLimit } from '../middleware/rateLimit';
 const router = Router();
 const tickets = new Map<string, { workspace: string; session: string; expires: number }>();
 const usage = new Map<string, { until: number; tickets: number; chars: number; speaking: boolean }>();
@@ -131,7 +132,7 @@ export const speakHandler = asyncHandler(async (req: Request, res: Response) => 
  } catch { if (!res.destroyed) { if (res.headersSent) res.destroy(); else res.status(502).json({ error: { message: isSarvam ? 'Sarvam Bulbul could not generate this voice. Check SARVAM_API_KEY, model, and credits.' : 'Cartesia could not generate this voice. Check the selected Cartesia voice, credits and connection.' } }); } }
  finally { clearTimeout(deadline); limits.speaking = false; res.off('close', cancel); }
 });
-router.post('/:id/speak', speakHandler);
+router.post('/:id/speak', workspaceRateLimit({ name: 'tts_speak', maxRequests: 120, windowMs: 60_000 }), speakHandler);
 export default router;
 const sockets = new WebSocketServer({ noServer: true, maxPayload: 256000 });
 export function handleSpeechUpgrade(req: IncomingMessage, socket: any, head: Buffer): boolean {
