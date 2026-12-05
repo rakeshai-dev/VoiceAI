@@ -45,8 +45,9 @@ export function evaluateLiveReply(
   latencyMs: number,
   criteria: LiveEvalCase
 ): Omit<LiveEvalCaseResult, 'prompt' | 'reply' | 'sources' | 'latency_ms'> {
-  const normalized = reply.toLowerCase().replace(/[\u2010-\u2015]/g, '-');
-  const keywords = (criteria.expected_keywords || []).map(k => k.trim().toLowerCase()).filter(Boolean);
+  const clean = (value: string) => value.toLowerCase().replace(/[\u2010-\u2015\u00a0\u202f-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const normalized = clean(reply);
+  const keywords = (criteria.expected_keywords || []).map(clean).filter(Boolean);
   const facts_passed = keywords.length === 0 || keywords.every(k => normalized.includes(k));
   const grounding_passed = criteria.require_grounding ? sources.length > 0 : true;
   const wordCount = reply.trim() ? reply.trim().split(/\s+/).length : 0;
