@@ -4,7 +4,9 @@ import { asyncHandler } from '../middleware/errorHandler';
 import { workspaceId } from '../middleware/workspace';
 import { getAgentById, ownsAgent } from './agents';
 import { createConversation, persistConversationStart, findConversation, closeConversation, interruptConversation, conversationTurn } from '../services/conversations';
-import { pagedHistory, historyRecord, voiceTimingSchema, saveVoiceTiming } from '../services/conversation_history';
+import { pagedHistory, historyRecord, voiceTimingSchema, saveVoiceTiming, fullRecordsForWorkspace, saveConversationAnalysis } from '../services/conversation_history';
+import { analyzeConversation, buildHistoryCsv } from '../services/post_call_analysis';
+import { computeWorkspaceUsage } from '../services/usage_metering';
 
 import { startRecording, uploadRecording, recordingBody, playRecording, deleteRecording } from './recordings';
 import { recordingSummary } from '../services/recordings';
@@ -15,6 +17,25 @@ router.post('/:id/recording/start', requireWorkspace, sameOrigin, startRecording
 router.post('/:id/recording', requireWorkspace, sameOrigin, recordingBody, uploadRecording);
 router.get('/history/:id/recording', requireWorkspace, playRecording);
 router.delete('/history/:id/recording', requireWorkspace, sameOrigin, deleteRecording);
+router.get('/usage', (req, res) => {
+  const records = fullRecordsForWorkspace(workspaceId(req)!);
+  return res.json({ success: true, usage: computeWorkspaceUsage(records) });
+});
+router.get('/history/export.csv', (req, res) => {
+  const records = fullRecordsForWorkspace(workspaceId(req)!);
+  const csv = buildHistoryCsv(records);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="voiceai-call-history.csv"');
+  return res.send(csv);
+});
+router.post('/history/:id/analyze', workspaceRateLimit({ name: 'post_call_analyze', maxRequests: 30, windowMs: 60_000 }), asyncHandler(async (req: Request, res: Response) => {
+  const ws = workspaceId(req)!;
+  const record = historyRecord(ws, req.params.id);
+  if (!record) return res.status(404).json({ success: false, error: { message: 'Conversation not found' } });
+  const analysis = await analyzeConversation(record);
+  await saveConversationAnalysis(ws, record.id, analysis);
+  return res.json({ success: true, analysis });
+}));
 router.get('/history', (req, res) => {
   const query = z.object({ page: z.coerce.number().int().min(1).max(1000000).default(1), page_size: z.coerce.number().int().min(1).max(50).default(10), q: z.string().trim().max(200).default('') }).safeParse(req.query);
   if (!query.success) return res.status(400).json({ success: false, error: { message: 'Use a positive page number, 1–50 conversations per page, and a search of at most 200 characters.' } });

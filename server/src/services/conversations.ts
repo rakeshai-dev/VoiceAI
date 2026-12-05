@@ -6,7 +6,8 @@ import { OpenAILLM } from './llm';
 import { ragEngine } from './rag';
 import config from '../config';
 import { cloudinaryReady } from './cloudinary_media';
-import { saveConversationRecord, ConversationRecord } from './conversation_history';
+import { saveConversationRecord, saveConversationAnalysis, ConversationRecord } from './conversation_history';
+import { analyzeConversation } from './post_call_analysis';
 import logger from '../utils/logger';
 import { SentenceBuffer } from '../../../shared/streamingSpeech';
 import { wantsToEndCall, endCallTool } from '../../../shared/endCall';
@@ -50,7 +51,16 @@ export function workspaceSessions(workspace: string) {
 export function closeConversation(workspace: string, id: string) {
   const session = findConversation(workspace, id); if (!session) return false;
   session.active?.abort(); sessions.delete(id);
-  if (session.archive) void saveConversationRecord({ ...session.archive, status: 'ended', updated_at: Date.now() }).catch(() => logger.error('Could not finalize conversation history', { session_id: id }));
+  if (session.archive) {
+    const finalized: ConversationRecord = { ...session.archive, status: 'ended', updated_at: Date.now() };
+    void saveConversationRecord(finalized)
+      .then(async () => {
+        if (process.env.NODE_ENV === 'test' || finalized.messages.length === 0) return;
+        const analysis = await analyzeConversation(finalized);
+        await saveConversationAnalysis(workspace, id, analysis);
+      })
+      .catch(() => logger.error('Could not finalize conversation history', { session_id: id }));
+  }
   return true;
 }
 export function interruptConversation(workspace: string, id: string) { const session = findConversation(workspace, id); session?.active?.abort(); if (session?.speech) session.speech.cancelled = true; return !!session; }

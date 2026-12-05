@@ -1,7 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StudioIcon } from '../common/StudioIcon';
-interface Summary { id: string; agent_id: string; agent_name: string; started_at: number; updated_at: number; status: string; runtime_mode: string; message_count: number; preview: string; processing_ms: number | null }
-interface Detail extends Summary { voice_timings?: Array<{ turn_id: string; first_text_ms?: number; first_audio_ms: number; transcript_wait_ms?: number; speech_to_audio_ms?: number; audio_clock: string }>; channel?: string; origin?: string; recording?: { status: string; duration?: number; bytes?: number; expires_at: number } | null; configuration?: Record<string, unknown>; sources?: Array<{ doc_id: string; title: string }>; turn_outcomes?: Array<{ id: string; input: string; output: string; status: string; timing?: { retrieval_ms: number; model_first_text_ms: number | null; first_speech_segment_ms: number | null; total_ms?: number; tts_first_byte_ms?: number; tts_provider?: 'cartesia' | 'sarvam' } }>;  tool_events?: Array<{ name: string; status: string; result: string }>; messages: Array<{ role: string; text: string; timestamp: number }> }
+interface PostCallAnalysis {
+  summary: string;
+  sentiment: 'positive' | 'neutral' | 'negative';
+  resolution: 'resolved' | 'follow_up_needed' | 'escalated' | 'abandoned';
+  intent: string;
+  extracted_fields: { caller_name?: string; caller_email?: string; caller_phone?: string; action_items: string[] };
+  analyzed_at: number;
+  mode: 'llm' | 'heuristic';
+}
+interface UsageSummary {
+  total_calls: number;
+  phone_calls: number;
+  web_calls: number;
+  total_turns: number;
+  total_minutes: number;
+  monthly_quota_minutes: number;
+  quota_used_pct: number;
+  estimated_cost_inr: number;
+  estimated_cost_usd: number;
+  avg_cost_per_min_inr: number;
+  p50_turn_latency_ms: number | null;
+  sentiment: { positive: number; neutral: number; negative: number };
+  resolution_rate_pct: number | null;
+}
+interface Summary { id: string; agent_id: string; agent_name: string; started_at: number; updated_at: number; status: string; runtime_mode: string; channel?: string; message_count: number; preview: string; processing_ms: number | null; analysis?: { sentiment: 'positive' | 'neutral' | 'negative'; resolution: string; summary: string } }
+interface Detail extends Omit<Summary, 'analysis'> { analysis?: PostCallAnalysis; voice_timings?: Array<{ turn_id: string; first_text_ms?: number; first_audio_ms: number; transcript_wait_ms?: number; speech_to_audio_ms?: number; audio_clock: string }>; channel?: string; origin?: string; recording?: { status: string; duration?: number; bytes?: number; expires_at: number } | null; configuration?: Record<string, unknown>; sources?: Array<{ doc_id: string; title: string }>; turn_outcomes?: Array<{ id: string; input: string; output: string; status: string; timing?: { retrieval_ms: number; model_first_text_ms: number | null; first_speech_segment_ms: number | null; total_ms?: number; tts_first_byte_ms?: number; tts_provider?: 'cartesia' | 'sarvam' } }>;  tool_events?: Array<{ name: string; status: string; result: string }>; messages: Array<{ role: string; text: string; timestamp: number }> }
 function percentile(values: number[], p: number): number | null {
   if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
@@ -17,6 +41,8 @@ export function ConversationHistory() {
   const [page, setPage] = useState(1); const [pageSize, setPageSize] = useState(10); const [query, setQuery] = useState(''); const [reload, setReload] = useState(0);
   const [pagination, setPagination] = useState({ page: 1, page_size: 10, total: 0, total_pages: 1 });
   const [stats, setStats] = useState({ conversation_count: 0, message_count: 0 });
+  const [usage, setUsage] = useState<UsageSummary | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
   const detailRequest = useRef<AbortController>();
   const clearDetail = useCallback(() => { detailRequest.current?.abort(); setSelected(null); setActiveId(null); setDetailLoading(false); }, []);
   useEffect(() => { if (filter.trim() === query) return; const timer = setTimeout(() => { setQuery(filter.trim()); setPage(1); clearDetail(); }, 300); return () => clearTimeout(timer); }, [filter, query, clearDetail]);
@@ -27,6 +53,11 @@ export function ConversationHistory() {
       if (!response.ok) throw new Error('Could not load conversation history.'); const data = await response.json();
       if (controller.signal.aborted) return; setRecords(data.conversations); setPagination(data.pagination); setStats(data.stats); if (data.pagination.page !== page) setPage(data.pagination.page);
     }).catch(err => { if (!controller.signal.aborted) { setRecords([]); setListError(true); clearDetail(); setError(err instanceof Error ? err.message : 'History is unavailable.'); } }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    void fetch('/api/conversations/usage', { signal: controller.signal }).then(async r => {
+      if (!r.ok) return;
+      const d = await r.json();
+      if (!controller.signal.aborted && d.usage) setUsage(d.usage);
+    }).catch(() => {});
     return () => controller.abort();
   }, [page, pageSize, query, reload, clearDetail]);
   useEffect(() => () => detailRequest.current?.abort(), []);
@@ -54,15 +85,34 @@ export function ConversationHistory() {
     catch (err) { if (!request?.signal.aborted && detailRequest.current === request) setError(err instanceof Error ? err.message : 'Deletion failed.'); }
     finally { setDeleting(false); }
   };
+  const runPostCallAnalysis = async () => {
+    if (!selected || analyzing) return;
+    setAnalyzing(true);
+    setError('');
+    try {
+      const response = await fetch(`/api/conversations/history/${selected.id}/analyze`, { method: 'POST' });
+      if (!response.ok) throw new Error('Could not analyze this conversation.');
+      const data = await response.json();
+      setSelected(prev => prev ? { ...prev, analysis: data.analysis } : prev);
+      setReload(v => v + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Post-call analysis failed.');
+    } finally {
+      setAnalyzing(false);
+    }
+  };
   return <section className="conversation-history-page history-redesigned">
     <header className="history-page-heading">
-      <div><span className="workflow-eyebrow">CONVERSATION LOG</span><h2>Conversation history</h2><p>Every conversation. One place to listen, read and learn.</p></div>
-      <button className="btn btn-secondary" onClick={() => setReload(value => value + 1)} disabled={loading}>Refresh history</button>
+      <div><span className="workflow-eyebrow">CONVERSATION LOG &amp; INTELLIGENCE</span><h2>Conversation history</h2><p>Post-call AI summaries, sentiment, unit economics, and per-turn latency waterfalls.</p></div>
+      <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
+        <a className="btn btn-outline" href="/api/conversations/history/export.csv" download="voiceai-call-history.csv">Export CSV</a>
+        <button className="btn btn-secondary" onClick={() => setReload(value => value + 1)} disabled={loading}>Refresh history</button>
+      </div>
     </header>
     <div className="history-stats">
-      <div><span className="history-stat-icon"><StudioIcon name="voice" size={19} /></span><section><strong>{stats.conversation_count}</strong><span>Saved conversations</span></section></div>
-      <div><span className="history-stat-icon"><StudioIcon name="book" size={19} /></span><section><strong>{stats.message_count}</strong><span>Messages exchanged</span></section></div>
-      <div><span className="history-stat-icon private"><StudioIcon name="check" size={19} /></span><section><strong className="history-private-title">Private workspace</strong><span>Only your workspace can access this history</span></section></div>
+      <div><span className="history-stat-icon"><StudioIcon name="voice" size={19} /></span><section><strong>{stats.conversation_count}</strong><span>Saved calls ({usage ? `${usage.phone_calls} phone · ${usage.web_calls} web` : `${stats.message_count} messages`})</span></section></div>
+      <div><span className="history-stat-icon"><StudioIcon name="book" size={19} /></span><section><strong>{usage ? `${usage.total_minutes} / ${usage.monthly_quota_minutes} min` : stats.message_count}</strong><span>{usage ? `Quota used: ${usage.quota_used_pct}% · ${usage.total_turns} turns` : 'Messages exchanged'}</span></section></div>
+      <div><span className="history-stat-icon private"><StudioIcon name="check" size={19} /></span><section><strong>{usage ? `₹${usage.estimated_cost_inr.toFixed(2)}` : 'Private workspace'}</strong><span>{usage ? `Est. ₹${usage.avg_cost_per_min_inr.toFixed(2)}/min${usage.resolution_rate_pct !== null ? ` · ${usage.resolution_rate_pct}% resolved` : ''}` : 'Only your workspace can access this history'}</span></section></div>
     </div>
     {error && <p role="alert" className="workflow-error">{error}</p>}
     <div className="history-toolbar">
@@ -81,7 +131,7 @@ export function ConversationHistory() {
         <div className="history-list-body" ref={listBody}>
           {loading ? <div className="history-empty" role="status">Loading conversations…</div> : listError ? <div className="history-empty"><h3>Could not load conversations</h3><p>Retry this page or change your search.</p><button className="btn btn-secondary" onClick={() => setReload(value => value + 1)}>Retry</button></div> : !visible.length ? <div className="history-empty"><StudioIcon name="search" size={26} /><h3>{query ? 'No conversations found' : 'Your first conversation starts here'}</h3><p>{query ? 'Try another agent name, conversation ID or phrase.' : 'Test an agent to see its conversation here.'}</p>{query ? <button className="btn btn-secondary" onClick={() => setFilter('')}>Clear search</button> : <a href="/agents" className="btn btn-primary">Open agents</a>}</div> : visible.map(record => <article key={record.id} className={`history-entry ${activeId === record.id ? 'is-selected' : ''}`}>
             <button className="history-entry-main" aria-pressed={activeId === record.id} onClick={() => void open(record.id)}>
-              <span className="history-entry-heading"><span className="history-entry-avatar">{record.agent_name.slice(0, 1)}</span><strong>{record.agent_name}</strong><span className={`history-mode ${record.runtime_mode}`}>{record.runtime_mode === 'demo' ? 'Demo' : 'Live'}</span></span>
+              <span className="history-entry-heading"><span className="history-entry-avatar">{record.agent_name.slice(0, 1)}</span><strong>{record.agent_name}</strong><span className={`history-mode ${record.runtime_mode}`}>{record.runtime_mode === 'demo' ? 'Demo' : 'Live'}</span>{record.analysis && <span className={`latency-pill ${record.analysis.sentiment === 'positive' ? 'is-fast' : record.analysis.sentiment === 'negative' ? 'is-slow' : 'is-mid'}`} style={{ fontSize: '0.68rem', padding: '0.1rem 0.45rem' }}>{record.analysis.sentiment}</span>}</span>
               <span className={`history-entry-preview ${record.preview ? '' : 'is-empty'}`}>{record.preview || 'No caller message yet'}</span>
             </button>
             <div className="history-entry-footer"><time dateTime={new Date(record.started_at).toISOString()}>{new Date(record.started_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · {new Date(record.started_at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</time><span>{record.message_count} {record.message_count === 1 ? 'message' : 'messages'}</span><button className="history-id-copy" title={record.id} aria-label={`Copy conversation ID ${record.id}`} onClick={() => void copyId(record.id)}><code>{shortId(record.id)}</code><StudioIcon name="copy" size={13} /></button></div>
@@ -92,7 +142,38 @@ export function ConversationHistory() {
         {selected && !detailLoading && <header className="history-detail-heading"><div className="history-detail-agent"><span className="history-entry-avatar">{selected.agent_name.slice(0, 1)}</span><div><h3>{selected.agent_name}</h3><p>{new Date(selected.started_at).toLocaleString()}</p></div></div><span className={`history-mode ${selected.runtime_mode}`}>{selected.runtime_mode === 'demo' ? 'Demo preview' : 'Live model'}</span></header>}
         <div className="history-detail-body" key={selected?.id || 'empty'}>
           {detailLoading ? <div className="history-empty" role="status"><StudioIcon name="book" size={28} /><h3>Opening conversation…</h3></div> : !selected ? <div className="history-empty history-detail-empty"><span className="history-empty-icon"><StudioIcon name="book" size={30} /></span><span className="workflow-eyebrow">THE FULL PICTURE</span><h3>A conversation worth revisiting</h3><p>Select a conversation to read the transcript, listen to available audio and review what your agent did.</p><div className="history-empty-features"><span><StudioIcon name="book" size={15} />Transcript</span><span><StudioIcon name="voice" size={15} />Audio</span><span><StudioIcon name="sliders" size={15} />Tool activity</span></div></div> : <>
-            <div className="history-detail-context"><span>Conversation</span><button className="history-id-copy" aria-label="Copy conversation ID" title={selected.id} onClick={() => void copyId(selected.id)}><code>{shortId(selected.id)}</code><StudioIcon name="copy" size={14} /></button>{selected.channel && <span className="history-channel">{selected.channel === 'widget' ? 'Website widget' : 'Playground'}</span>}</div>
+            <div className="history-detail-context"><span>Conversation</span><button className="history-id-copy" aria-label="Copy conversation ID" title={selected.id} onClick={() => void copyId(selected.id)}><code>{shortId(selected.id)}</code><StudioIcon name="copy" size={14} /></button>{selected.channel && <span className="history-channel">{selected.channel === 'phone' ? 'Phone (+91 SIP)' : selected.channel === 'widget' ? 'Website widget' : 'Playground'}</span>}</div>
+            <section className="latency-waterfall" aria-label="Post-call AI intelligence" style={{ marginBottom: '0.9rem' }}>
+              <div className="latency-waterfall-header">
+                <div>
+                  <h4>Post-call AI intelligence</h4>
+                  <p>{selected.analysis ? `Analyzed via ${selected.analysis.mode === 'llm' ? 'LLM' : 'instant extractor'}` : 'Generate summary, sentiment & extracted lead fields'}</p>
+                </div>
+                <div className="latency-waterfall-pills">
+                  {selected.analysis && <span className={`latency-pill ${selected.analysis.sentiment === 'positive' ? 'is-fast' : selected.analysis.sentiment === 'negative' ? 'is-slow' : 'is-mid'}`}>{selected.analysis.sentiment}</span>}
+                  {selected.analysis && <span className="latency-pill">{selected.analysis.resolution.replace(/_/g, ' ')}</span>}
+                  <button className="btn btn-secondary" style={{ fontSize: '0.76rem', padding: '0.3rem 0.65rem' }} disabled={analyzing} onClick={() => void runPostCallAnalysis()}>
+                    {analyzing ? 'Analyzing…' : selected.analysis ? 'Re-analyze' : 'Analyze call'}
+                  </button>
+                </div>
+              </div>
+              {selected.analysis && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', fontSize: '0.84rem', marginTop: '0.4rem' }}>
+                  <p style={{ margin: 0, lineHeight: 1.5 }}>{selected.analysis.summary}</p>
+                  <div style={{ display: 'flex', gap: '0.85rem', flexWrap: 'wrap', fontSize: '0.78rem', color: 'var(--studio-secondary)' }}>
+                    {selected.analysis.intent && <span><strong>Intent:</strong> {selected.analysis.intent}</span>}
+                    {selected.analysis.extracted_fields.caller_name && <span><strong>Name:</strong> {selected.analysis.extracted_fields.caller_name}</span>}
+                    {selected.analysis.extracted_fields.caller_email && <span><strong>Email:</strong> {selected.analysis.extracted_fields.caller_email}</span>}
+                    {selected.analysis.extracted_fields.caller_phone && <span><strong>Phone:</strong> {selected.analysis.extracted_fields.caller_phone}</span>}
+                  </div>
+                  {selected.analysis.extracted_fields.action_items.length > 0 && (
+                    <div style={{ fontSize: '0.78rem', color: 'var(--studio-secondary)' }}>
+                      <strong>Action items:</strong> {selected.analysis.extracted_fields.action_items.join(' · ')}
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
             {selected.recording?.status === 'ready' ? <section className="history-audio" aria-label="Conversation recording"><div className="history-audio-heading"><StudioIcon name="voice" size={19} /><div><h4>Conversation audio</h4><p>{Math.round(selected.recording.duration || 0)} seconds · Private recording</p></div></div><audio key={selected.id} controls preload="none" src={`/api/conversations/history/${selected.id}/recording`} /><div className="history-audio-actions"><span>Retained for 30 days</span><a href={`/api/conversations/history/${selected.id}/recording`} download={`conversation-${selected.id}`}>Download audio</a><button disabled={deleting} onClick={() => void removeAudio()}>{deleting ? 'Deleting…' : 'Delete audio'}</button></div></section> : <p className="history-audio-note"><StudioIcon name="voice" size={16} />{selected.recording ? `Audio: ${selected.recording.status.replace(/_/g, ' ')}${selected.recording.status === 'pending' ? ' — not uploaded yet' : ''}` : 'Transcript only · No audio was saved for this conversation.'}</p>}
             {(() => {
               const timedTurns = (selected.turn_outcomes || []).filter(turn => turn.status === 'completed' && turn.timing);
