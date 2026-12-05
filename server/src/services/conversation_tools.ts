@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AgentRecord } from '../models/agent.model';
 import { createDemoTools, fetchLiveWeather } from './tools';
+import { executeSignedWebhook } from './webhook_tool';
 
 interface Fixture { id: string; workspace_id: string; kind: string; name: string; value: string; notes: string }
 let fixtures: () => Fixture[] = () => [];
@@ -50,6 +51,16 @@ export function conversationTools(workspace: string, agent: AgentRecord): Conver
           result: { date: args.date || 'sample day', slots: ['09:00', '10:30'], fixture: true },
           message: 'Local demonstration only. No live weather lookup, booking, notification or transfer occurred.'
         };
+      }
+      if (process.env.NODE_ENV !== 'test' && tool.execution_type === 'webhook' && tool.webhook_url) {
+        return executeSignedWebhook({
+          url: tool.webhook_url,
+          toolName: tool.name,
+          args,
+          workspaceId: workspace,
+          agentId: agent.id,
+          signal,
+        });
       }
       if (tool.mock_response) {
         try {

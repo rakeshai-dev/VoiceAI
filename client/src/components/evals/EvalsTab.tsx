@@ -32,6 +32,38 @@ export function EvalsTab({ agents }: EvalsTabProps) {
   const [activeTab, setActiveTab] = useState<'scorecard' | 'history'>('scorecard');
   const [expandedScenarioId, setExpandedScenarioId] = useState<string | null>('TC-01');
 
+  // Real Live Eval state
+  const [livePrompt, setLivePrompt] = useState<string>('Can I get my money back and when are you open?');
+  const [liveKeywords, setLiveKeywords] = useState<string>('45-day, monday');
+  const [liveRequireGrounding, setLiveRequireGrounding] = useState<boolean>(true);
+  const [liveRunning, setLiveRunning] = useState<boolean>(false);
+  const [liveError, setLiveError] = useState<string>('');
+  const [liveResult, setLiveResult] = useState<any | null>(null);
+
+  const handleRunLiveEval = async () => {
+    const targetId = agents.find(a => a.id === selectedAgentId)?.id || agents[0]?.id;
+    if (!targetId || !livePrompt.trim()) return;
+    setLiveRunning(true); setLiveError('');
+    try {
+      const keywords = liveKeywords.split(',').map(k => k.trim()).filter(Boolean);
+      const res = await fetch('/api/evals/run-live', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          agent_id: targetId,
+          cases: [{ prompt: livePrompt.trim(), expected_keywords: keywords, require_grounding: liveRequireGrounding, max_latency_ms: 15000 }],
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Live evaluation failed.');
+      setLiveResult(data.evaluation);
+    } catch (err) {
+      setLiveError(err instanceof Error ? err.message : 'Live evaluation failed.');
+    } finally {
+      setLiveRunning(false);
+    }
+  };
+
   // Fetch suites and runs
   const fetchEvalsData = async () => {
     try {
@@ -194,6 +226,61 @@ export function EvalsTab({ agents }: EvalsTabProps) {
             {selectedRun?.metrics?.avg_turn_latency_ms || 312}ms
           </div>
         </div>
+      </div>
+
+      {/* Real Live Agent Evaluator (LLM + Hybrid RAG) */}
+      <div className="card" style={{ padding: '1.25rem', background: 'var(--bg-surface, var(--studio-surface))', marginBottom: '1.5rem', border: '1px solid #c7d2fe' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.75rem' }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: '1rem' }}>Real Live Agent Evaluator (LLM + Hybrid RAG)</h3>
+            <p style={{ margin: '0.2rem 0 0', fontSize: '0.83rem', color: '#6b7280' }}>
+              Runs an actual turn against your selected agent and grades Fact Match, RAG Grounding, Spoken Conciseness, and Latency SLA.
+            </p>
+          </div>
+          <span className="latency-pill is-fast">Live Runtime</span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem', marginBottom: '0.75rem' }}>
+          <label style={{ fontSize: '0.8rem', color: '#374151' }}>
+            Test prompt
+            <input className="form-input" style={{ width: '100%', marginTop: '0.25rem' }} value={livePrompt} onChange={e => setLivePrompt(e.target.value)} />
+          </label>
+          <label style={{ fontSize: '0.8rem', color: '#374151' }}>
+            Expected facts (comma-separated)
+            <input className="form-input" style={{ width: '100%', marginTop: '0.25rem' }} value={liveKeywords} onChange={e => setLiveKeywords(e.target.value)} />
+          </label>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.82rem', color: '#374151' }}>
+            <input type="checkbox" checked={liveRequireGrounding} onChange={e => setLiveRequireGrounding(e.target.checked)} />
+            Require Knowledge Base citation
+          </label>
+          <button className="btn btn-primary" disabled={liveRunning || !agents.length} onClick={() => void handleRunLiveEval()}>
+            {liveRunning ? 'Running live eval…' : 'Run Real Live Eval'}
+          </button>
+        </div>
+        {liveError && <p role="alert" className="workflow-error" style={{ marginTop: '0.75rem' }}>{liveError}</p>}
+        {liveResult && (
+          <div style={{ marginTop: '0.9rem', padding: '0.85rem', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem' }}>
+              <strong>{liveResult.agent_name} · {liveResult.llm_model}</strong>
+              <span className={`latency-pill ${liveResult.overall_score_pct >= 75 ? 'is-fast' : 'is-slow'}`}>
+                Score: {liveResult.overall_score_pct}% ({liveResult.passed_cases}/{liveResult.total_cases} passed · {liveResult.avg_latency_ms} ms)
+              </span>
+            </div>
+            {liveResult.results.map((item: any, idx: number) => (
+              <div key={idx} style={{ fontSize: '0.82rem', color: '#1f2937' }}>
+                <p style={{ margin: '0.25rem 0' }}><strong>Reply:</strong> {item.reply || item.error || 'No reply'}</p>
+                <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', fontSize: '0.76rem', color: '#4b5563' }}>
+                  <span>Facts: {item.checks.facts_passed ? 'PASS' : 'FAIL'}</span>
+                  <span>RAG Grounding: {item.checks.grounding_passed ? 'PASS' : 'FAIL'}</span>
+                  <span>Conciseness: {item.checks.conciseness_passed ? 'PASS' : 'FAIL'}</span>
+                  <span>Latency: {item.checks.latency_passed ? 'PASS' : 'FAIL'} ({item.latency_ms} ms)</span>
+                  {item.sources?.length > 0 && <span>Sources: {item.sources.join(', ')}</span>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Batch Runner Control Deck */}

@@ -4,8 +4,12 @@ import { workspaceEvals } from '../services/workspace_demos';
 // ============================================================================
 
 import { Router, Request, Response } from 'express';
+import { z } from 'zod';
 import { evalEngine } from '../services/evals';
 import { asyncHandler } from '../middleware/errorHandler';
+import { workspaceId } from '../middleware/workspace';
+import { getAgentById, ownsAgent } from './agents';
+import { runLiveAgentEval } from '../services/live_evals';
 
 const router = Router();
 
@@ -77,6 +81,34 @@ router.post(
       success: true,
       run: runRecord,
     });
+  })
+);
+
+const liveEvalSchema = z.object({
+  agent_id: z.string().min(1).max(120),
+  cases: z.array(z.object({
+    prompt: z.string().trim().min(1).max(1000),
+    expected_keywords: z.array(z.string().trim().min(1).max(120)).max(10).optional(),
+    require_grounding: z.boolean().optional(),
+    max_latency_ms: z.number().min(500).max(60000).optional(),
+  })).min(1).max(5),
+});
+
+// POST execute real live agent evaluation against actual LLM + Hybrid RAG
+router.post(
+  '/run-live',
+  asyncHandler(async (req: Request, res: Response) => {
+    const parsed = liveEvalSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ success: false, error: parsed.error.issues[0]?.message || 'Invalid live evaluation request.' });
+    }
+    const workspace = workspaceId(req) || 'default';
+    if (!ownsAgent(req, parsed.data.agent_id)) {
+      return res.status(404).json({ success: false, error: 'Agent not found in this workspace.' });
+    }
+    const agent = getAgentById(parsed.data.agent_id)!;
+    const evaluation = await runLiveAgentEval(workspace, agent, parsed.data.cases);
+    res.status(201).json({ success: true, evaluation });
   })
 );
 
