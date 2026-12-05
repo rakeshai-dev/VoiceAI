@@ -17,6 +17,8 @@
     "start:prod": "node scripts/start-production.cjs",
     "client:dev": "npm --prefix client run dev",
     "client:build": "npm --prefix client run build",
+    "livekit:worker": "npm --prefix livekit-worker run dev",
+    "livekit:build": "npm --prefix livekit-worker run build",
     "tunnel": "node scripts/start-carrier-tunnel.js",
     "benchmark": "node scripts/benchmark-latency.js",
     "benchmark:models": "node scripts/benchmark-models.cjs"

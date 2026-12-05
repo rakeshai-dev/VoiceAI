@@ -103,6 +103,13 @@ const agentsStore = new PersistentStore(AgentRecordModel, agentsFile, () => agen
 export function getAgentById(id: string): AgentModel | undefined {
   return agents.find(agent => agent.id === id);
 }
+export function findAgentByIdOrPrefix(idOrPrefix: string): AgentModel | undefined {
+  const cleaned = idOrPrefix.trim();
+  if (!cleaned) return undefined;
+  return agents.find(agent => agent.id === cleaned)
+    || agents.find(agent => agent.id.replace(/[^a-zA-Z0-9_-]/g, '').startsWith(cleaned))
+    || agents[0];
+}
 export function ownsAgent(req: Request, id: string): boolean {
   const workspace = workspaceId(req);
   return !!getAgentById(id) && (!workspace || getAgentById(id)?.workspace_id === workspace);

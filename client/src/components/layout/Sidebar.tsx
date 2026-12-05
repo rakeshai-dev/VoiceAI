@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { NavLink } from 'react-router-dom';
 import { PAGE_ROUTES } from '../../routes';
 import type { TabName, Agent, DashboardState } from '../../types';
-import { IconBot, IconFlask, IconBook, IconHistory, IconTarget, PersonaAvatar } from '../common/Icons';
+import { IconBot, IconFlask, IconBook, IconHistory, IconTarget, IconPhone, PersonaAvatar } from '../common/Icons';
 import { StudioIcon } from '../common/StudioIcon';
 import { WORKSPACE_PAGES } from '../auth/AuthGate';
 
@@ -26,12 +26,12 @@ const navigation = [
       { id: 'evals', label: 'Evaluations', icon: IconTarget },
     ]
   },
-  // { label: 'OPERATE', items: [
-  //   { id: 'campaigns', label: 'Campaigns', icon: IconTarget },
-  //   { id: 'telephony', label: 'Phone numbers', icon: IconPhone },
-  //   { id: 'hitl', label: 'Human handoff', icon: IconHeadphones },
-  //   { id: 'calendar', label: 'Appointments', icon: IconHistory },
-  // ] },
+  {
+    label: 'OPERATE', items: [
+      { id: 'telephony', label: 'Phone numbers', icon: IconPhone },
+      { id: 'calendar', label: 'Appointments', icon: IconHistory },
+    ]
+  },
   {
     label: 'OBSERVE', items: [
       { id: 'analytics', label: 'Conversation history', icon: IconHistory },

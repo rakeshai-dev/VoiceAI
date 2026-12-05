@@ -176,3 +176,116 @@ export async function dialLiveKitSipCall(params: {
     room_name: params.roomName,
   };
 }
+
+export async function attachLiveKitSipNumber(
+  params: {
+    phoneNumber: string;
+    provider: string;
+    workspaceId: string;
+    agentId: string;
+    agentName: string;
+    sipAddress?: string;
+    authUsername?: string;
+    authPassword?: string;
+  },
+  post: (url: string, body: unknown, headers: Record<string, string>) => Promise<{ data: any }> = (url, body, headers) =>
+    axios.post(url, body, { headers, timeout: 12000 })
+): Promise<{
+  phone_number: string;
+  provider: string;
+  agent_id: string;
+  agent_name: string;
+  inbound_trunk_id: string;
+  dispatch_rule_id: string;
+  outbound_trunk_id: string | null;
+  sip_uri: string;
+}> {
+  const status = livekitStatus();
+  if (!status.configured) throw new Error('LIVEKIT_NOT_CONFIGURED');
+
+  const headers = {
+    Authorization: `Bearer ${signAdminSipToken(120)}`,
+    'Content-Type': 'application/json',
+  };
+
+  const label = `${params.provider} ${params.phoneNumber} (${params.agentName})`;
+  const metadata = JSON.stringify({
+    workspace_id: params.workspaceId,
+    agent_id: params.agentId,
+    agent_name: params.agentName,
+    phone_number: params.phoneNumber,
+    provider: params.provider,
+  });
+
+  // 1. Create Inbound SIP Trunk for this +91 number
+  const inRes = await post(
+    `${status.http_url}/twirp/livekit.SIP/CreateSIPInboundTrunk`,
+    {
+      trunk: {
+        name: `Inbound: ${label}`,
+        numbers: [params.phoneNumber],
+        metadata,
+      },
+    },
+    headers
+  );
+  const inboundTrunkId = String(inRes.data?.sip_trunk_id || inRes.data?.sipTrunkId || '');
+
+  // 2. Create Dispatch Rule routing incoming calls on this trunk to the chosen Agent
+  const ruleRes = await post(
+    `${status.http_url}/twirp/livekit.SIP/CreateSIPDispatchRule`,
+    {
+      rule: {
+        dispatch_rule_individual: {
+          room_prefix: `call_${params.agentId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)}_`,
+        },
+      },
+      trunk_ids: inboundTrunkId ? [inboundTrunkId] : [],
+      name: `Route ${params.phoneNumber} -> ${params.agentName}`,
+      metadata,
+    },
+    headers
+  );
+  const dispatchRuleId = String(ruleRes.data?.sip_dispatch_rule_id || ruleRes.data?.sipDispatchRuleId || '');
+
+  // 3. Optionally create Outbound SIP Trunk if carrier SIP host was provided
+  let outboundTrunkId: string | null = null;
+  if (params.sipAddress?.trim()) {
+    const outRes = await post(
+      `${status.http_url}/twirp/livekit.SIP/CreateSIPOutboundTrunk`,
+      {
+        trunk: {
+          name: `Outbound: ${label}`,
+          address: params.sipAddress.trim(),
+          numbers: [params.phoneNumber],
+          ...(params.authUsername?.trim() ? { auth_username: params.authUsername.trim() } : {}),
+          ...(params.authPassword?.trim() ? { auth_password: params.authPassword.trim() } : {}),
+          metadata,
+        },
+      },
+      headers
+    );
+    outboundTrunkId = String(outRes.data?.sip_trunk_id || outRes.data?.sipTrunkId || '') || null;
+  }
+
+  return {
+    phone_number: params.phoneNumber,
+    provider: params.provider,
+    agent_id: params.agentId,
+    agent_name: params.agentName,
+    inbound_trunk_id: inboundTrunkId,
+    dispatch_rule_id: dispatchRuleId,
+    outbound_trunk_id: outboundTrunkId,
+    sip_uri: status.sip_uri_hint,
+  };
+}
+
+export async function deleteLiveKitSipTrunk(sipTrunkId: string): Promise<void> {
+  const status = livekitStatus();
+  if (!status.configured) throw new Error('LIVEKIT_NOT_CONFIGURED');
+  const headers = {
+    Authorization: `Bearer ${signAdminSipToken(60)}`,
+    'Content-Type': 'application/json',
+  };
+  await axios.post(`${status.http_url}/twirp/livekit.SIP/DeleteSIPTrunk`, { sip_trunk_id: sipTrunkId }, { headers, timeout: 10000 });
+}

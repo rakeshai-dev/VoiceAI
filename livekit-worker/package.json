@@ -1,0 +1,26 @@
+{
+  "name": "voiceai-livekit-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "LiveKit Cloud SIP Phone Bridge Worker for VoiceAI",
+  "scripts": {
+    "dev": "tsx src/worker.ts dev",
+    "start": "node dist/worker.js start",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@livekit/agents": "^1.11.1",
+    "@livekit/agents-plugin-cartesia": "^1.11.1",
+    "@livekit/agents-plugin-deepgram": "^1.11.1",
+    "@livekit/agents-plugin-openai": "^1.11.1",
+    "@livekit/agents-plugin-silero": "^1.11.1",
+    "dotenv": "^16.4.5"
+  },
+  "devDependencies": {
+    "@types/node": "^20.12.12",
+    "tsx": "^4.23.15",
+    "typescript": "^5.4.5"
+  }
+}
