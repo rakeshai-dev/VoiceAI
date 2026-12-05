@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StudioIcon } from '../common/StudioIcon';
 interface Summary { id: string; agent_id: string; agent_name: string; started_at: number; updated_at: number; status: string; runtime_mode: string; message_count: number; preview: string; processing_ms: number | null }
-interface Detail extends Summary { voice_timings?: Array<{ turn_id: string; first_text_ms?: number; first_audio_ms: number; transcript_wait_ms?: number; speech_to_audio_ms?: number; audio_clock: string }>; channel?: string; origin?: string; recording?: { status: string; duration?: number; bytes?: number; expires_at: number } | null; configuration?: Record<string, unknown>; sources?: Array<{ doc_id: string; title: string }>; turn_outcomes?: Array<{ id: string; input: string; output: string; status: string; timing?: { retrieval_ms: number; model_first_text_ms: number | null; first_speech_segment_ms: number | null } }>;  tool_events?: Array<{ name: string; status: string; result: string }>; messages: Array<{ role: string; text: string; timestamp: number }> }
+interface Detail extends Summary { voice_timings?: Array<{ turn_id: string; first_text_ms?: number; first_audio_ms: number; transcript_wait_ms?: number; speech_to_audio_ms?: number; audio_clock: string }>; channel?: string; origin?: string; recording?: { status: string; duration?: number; bytes?: number; expires_at: number } | null; configuration?: Record<string, unknown>; sources?: Array<{ doc_id: string; title: string }>; turn_outcomes?: Array<{ id: string; input: string; output: string; status: string; timing?: { retrieval_ms: number; model_first_text_ms: number | null; first_speech_segment_ms: number | null; total_ms?: number; tts_first_byte_ms?: number; tts_provider?: 'cartesia' | 'sarvam' } }>;  tool_events?: Array<{ name: string; status: string; result: string }>; messages: Array<{ role: string; text: string; timestamp: number }> }
+function percentile(values: number[], p: number): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1))];
+}
 export function ConversationHistory() {
   const [records, setRecords] = useState<Summary[]>([]); const [selected, setSelected] = useState<Detail | null>(null);
   const [listError, setListError] = useState(false);
@@ -89,7 +94,59 @@ export function ConversationHistory() {
           {detailLoading ? <div className="history-empty" role="status"><StudioIcon name="book" size={28} /><h3>Opening conversation…</h3></div> : !selected ? <div className="history-empty history-detail-empty"><span className="history-empty-icon"><StudioIcon name="book" size={30} /></span><span className="workflow-eyebrow">THE FULL PICTURE</span><h3>A conversation worth revisiting</h3><p>Select a conversation to read the transcript, listen to available audio and review what your agent did.</p><div className="history-empty-features"><span><StudioIcon name="book" size={15} />Transcript</span><span><StudioIcon name="voice" size={15} />Audio</span><span><StudioIcon name="sliders" size={15} />Tool activity</span></div></div> : <>
             <div className="history-detail-context"><span>Conversation</span><button className="history-id-copy" aria-label="Copy conversation ID" title={selected.id} onClick={() => void copyId(selected.id)}><code>{shortId(selected.id)}</code><StudioIcon name="copy" size={14} /></button>{selected.channel && <span className="history-channel">{selected.channel === 'widget' ? 'Website widget' : 'Playground'}</span>}</div>
             {selected.recording?.status === 'ready' ? <section className="history-audio" aria-label="Conversation recording"><div className="history-audio-heading"><StudioIcon name="voice" size={19} /><div><h4>Conversation audio</h4><p>{Math.round(selected.recording.duration || 0)} seconds · Private recording</p></div></div><audio key={selected.id} controls preload="none" src={`/api/conversations/history/${selected.id}/recording`} /><div className="history-audio-actions"><span>Retained for 30 days</span><a href={`/api/conversations/history/${selected.id}/recording`} download={`conversation-${selected.id}`}>Download audio</a><button disabled={deleting} onClick={() => void removeAudio()}>{deleting ? 'Deleting…' : 'Delete audio'}</button></div></section> : <p className="history-audio-note"><StudioIcon name="voice" size={16} />{selected.recording ? `Audio: ${selected.recording.status.replace(/_/g, ' ')}${selected.recording.status === 'pending' ? ' — not uploaded yet' : ''}` : 'Transcript only · No audio was saved for this conversation.'}</p>}
-            {!!selected.voice_timings?.length && <details className="history-audio-note" style={{ display: 'block' }}><summary>Response timing · {selected.voice_timings.length} {selected.voice_timings.length === 1 ? 'turn' : 'turns'}</summary><p>Browser estimates. Speech-to-audio includes transcription where Deepgram word timing is available. PCM playback uses the browser audio clock, not a physical speaker measurement.</p>{selected.voice_timings.map(timing => <p key={timing.turn_id}><code>{timing.turn_id.slice(0, 8)}</code> · First text {timing.first_text_ms === undefined ? '—' : (timing.first_text_ms / 1000).toFixed(2) + 's'} · First audio {(timing.first_audio_ms / 1000).toFixed(2)}s{timing.speech_to_audio_ms !== undefined && <> · Speech-to-audio {(timing.speech_to_audio_ms / 1000).toFixed(2)}s</>}{selected.turn_outcomes?.find(turn => turn.id === timing.turn_id)?.timing && <small style={{ display: 'block' }}>Server: retrieval {Math.round(selected.turn_outcomes.find(turn => turn.id === timing.turn_id)!.timing!.retrieval_ms)}ms · Model first text {selected.turn_outcomes.find(turn => turn.id === timing.turn_id)!.timing!.model_first_text_ms === null ? 'not used' : Math.round(selected.turn_outcomes.find(turn => turn.id === timing.turn_id)!.timing!.model_first_text_ms!) + 'ms'}</small>}</p>)}</details>}
+            {(() => {
+              const timedTurns = (selected.turn_outcomes || []).filter(turn => turn.status === 'completed' && turn.timing);
+              const voiceMap = new Map((selected.voice_timings || []).map(v => [v.turn_id, v]));
+              if (!timedTurns.length && !selected.voice_timings?.length) return null;
+              const audioTotals = timedTurns.map(t => voiceMap.get(t.id)?.first_audio_ms ?? t.timing!.total_ms ?? t.timing!.model_first_text_ms ?? 0).filter(v => v > 0);
+              const p50 = percentile(audioTotals, 50);
+              const p95 = percentile(audioTotals, 95);
+              return <section className="latency-waterfall" aria-label="Per-turn latency waterfall">
+                <div className="latency-waterfall-header">
+                  <div><h4>Latency waterfall</h4><p>{timedTurns.length || selected.voice_timings?.length || 0} measured {(timedTurns.length || selected.voice_timings?.length) === 1 ? 'turn' : 'turns'}</p></div>
+                  <div className="latency-waterfall-pills">
+                    {p50 !== null && <span className={`latency-pill ${p50 <= 1200 ? 'is-fast' : p50 <= 2500 ? 'is-mid' : 'is-slow'}`}>P50: {Math.round(p50)} ms</span>}
+                    {p95 !== null && <span className="latency-pill">P95: {Math.round(p95)} ms</span>}
+                  </div>
+                </div>
+                <div className="latency-legend">
+                  <span><i className="stage-dot rag" />RAG</span>
+                  <span><i className="stage-dot llm" />LLM TTFT</span>
+                  <span><i className="stage-dot tts" />TTS TTFB</span>
+                  <span><i className="stage-dot rest" />Stream / Audio</span>
+                </div>
+                <div className="latency-rows">
+                  {timedTurns.map((turn, idx) => {
+                    const t = turn.timing!;
+                    const vt = voiceMap.get(turn.id);
+                    const rag = Math.max(0, Math.round(t.retrieval_ms));
+                    const llm = t.model_first_text_ms === null ? 0 : Math.max(0, Math.round(t.model_first_text_ms));
+                    const tts = t.tts_first_byte_ms !== undefined ? Math.max(0, Math.round(t.tts_first_byte_ms)) : 0;
+                    const endMs = Math.max(rag + llm + tts, Math.round(vt?.first_audio_ms ?? t.total_ms ?? (rag + llm + tts)), 1);
+                    const rest = Math.max(0, endMs - rag - llm - tts);
+                    const pct = (ms: number) => `${Math.max(ms > 0 ? 3 : 0, Math.round((ms / endMs) * 100))}%`;
+                    return <div className="latency-row" key={turn.id}>
+                      <div className="latency-row-top">
+                        <strong>Turn {idx + 1} · <code>{turn.id.slice(0, 8)}</code></strong>
+                        <span>{vt ? `First audio ${Math.round(vt.first_audio_ms)} ms` : `Server ${endMs} ms`}{t.tts_provider ? ` · ${t.tts_provider}` : ''}</span>
+                      </div>
+                      <div className="latency-bar" title={`RAG ${rag}ms | LLM TTFT ${llm}ms | TTS TTFB ${tts}ms | Remainder ${rest}ms`}>
+                        {rag > 0 && <span className="stage-seg rag" style={{ width: pct(rag) }} />}
+                        {llm > 0 && <span className="stage-seg llm" style={{ width: pct(llm) }} />}
+                        {tts > 0 && <span className="stage-seg tts" style={{ width: pct(tts) }} />}
+                        {rest > 0 && <span className="stage-seg rest" style={{ width: pct(rest) }} />}
+                      </div>
+                      <div className="latency-row-meta">
+                        <span>RAG: {rag} ms</span>
+                        <span>LLM TTFT: {t.model_first_text_ms === null ? '—' : `${llm} ms`}</span>
+                        <span>TTS TTFB: {t.tts_first_byte_ms === undefined ? '—' : `${tts} ms`}</span>
+                        {vt?.speech_to_audio_ms !== undefined && <span>Speech→Audio: {Math.round(vt.speech_to_audio_ms)} ms</span>}
+                      </div>
+                    </div>;
+                  })}
+                </div>
+              </section>;
+            })()}
             <div className="history-transcript-title"><h4>Transcript</h4><span>{selected.messages.length} {selected.messages.length === 1 ? 'message' : 'messages'}</span></div>
             <div className="history-messages">{selected.messages.map((message, index) => <div className={`voice-message ${message.role}`} key={index}><div className="history-message-label"><strong>{message.role === 'user' ? 'You' : selected.agent_name}</strong><time dateTime={new Date(message.timestamp).toISOString()}>{new Date(message.timestamp).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</time></div><p>{message.text}</p></div>)}</div>
             {selected.turn_outcomes?.filter(turn => turn.status !== 'completed').map(turn => <div className="workflow-error" key={turn.id}><strong>{turn.status === 'interrupted' ? 'Interrupted turn' : 'Failed turn'}</strong><p>{turn.input}</p><p>{turn.output || 'No completed answer.'}</p></div>)}

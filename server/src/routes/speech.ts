@@ -8,6 +8,8 @@ import { Transform } from 'stream';
 import { pipeline } from 'stream/promises';
 import config from '../config';
 import { findConversation } from '../services/conversations';
+import { saveTurnTtsTiming } from '../services/conversation_history';
+import { performance } from 'perf_hooks';
 import { requireWorkspace, sameOrigin, workspaceId } from '../middleware/workspace';
 import { accountForToken } from '../services/accounts';
 import { asyncHandler } from '../middleware/errorHandler';
@@ -53,6 +55,13 @@ export const speakHandler = asyncHandler(async (req: Request, res: Response) => 
  const abort = new AbortController(); const cancel = () => { if (!res.writableEnded) abort.abort(); }; res.on('close', cancel);
  const deadline = setTimeout(() => abort.abort(), 20000);
  try {
+  const ttsStart = performance.now();
+  let recordedTts = false;
+  const recordTts = () => {
+   if (recordedTts || !streamed || segment !== 0) return;
+   recordedTts = true;
+   void saveTurnTtsTiming(workspace, session.id, req.body.turn_id, performance.now() - ttsStart, isSarvam ? 'sarvam' : 'cartesia').catch(() => {});
+  };
   if (isSarvam) {
    const speaker = session.agent.voice_id.slice(7) || 'ritu';
    const rawLang = (session.agent.default_language || 'en-IN').toLowerCase();
@@ -62,6 +71,7 @@ export const speakHandler = asyncHandler(async (req: Request, res: Response) => 
    if (!audioB64 || typeof audioB64 !== 'string') throw new Error('Empty Sarvam audio');
    const audioBuf = Buffer.from(audioB64, 'base64');
    if (audioBuf.length > 4000000 || (streamed && (session.speech?.cancelled || session.speech?.turn_id !== req.body.turn_id))) throw new Error('Speech stream stopped');
+   recordTts();
    res.set({ 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' }).send(audioBuf);
   } else {
    const pcm = req.body.audio_format === 'pcm';
@@ -69,6 +79,7 @@ export const speakHandler = asyncHandler(async (req: Request, res: Response) => 
    res.set({ 'Content-Type': pcm ? 'audio/pcm;rate=24000;encoding=s16le' : 'audio/wav', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
    let bytes = 0;
    const bounded = new Transform({ transform(chunk, _encoding, callback) {
+    if (bytes === 0) recordTts();
     bytes += chunk.length;
     if (bytes > 4000000 || (streamed && (session.speech?.cancelled || session.speech?.turn_id !== req.body.turn_id))) callback(new Error('Speech stream stopped'));
     else callback(null, chunk);

@@ -21,3 +21,28 @@ body{background:#f6f7fb;background-image:none;color:var(--studio-text);font-size
 .agent-tool-list{display:grid;gap:10px;margin:18px 0}.agent-tool-option{display:flex;gap:13px;align-items:flex-start;padding:16px;border:1px solid #dddfea;border-radius:12px;background:#fafbfe;cursor:pointer;margin:8px 0}.agent-tool-option:has(input:checked){border-color:#a893d5;background:#f6f2ff}.agent-tool-option input{margin-top:4px;accent-color:#8061b3;flex-shrink:0}.agent-tool-option strong{display:block;font-size:13px;color:#35415b;overflow-wrap:anywhere}.agent-tool-option small{display:block;font-size:12px;line-height:1.6;color:#65708a;margin-top:5px}.tool-mode-notice{font-size:12px;line-height:1.7;background:#fff9ed;border:1px solid #ecdfbf;padding:13px;border-radius:10px;color:#7a6741}@media(max-width:760px){.agent-editor-steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.agent-editor-steps>button{justify-content:flex-start}}
 
 .playground-session-bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:20px 0;font-size:12px;color:#65708a}.playground-sources{display:grid;gap:8px;margin:14px 0;padding:14px;background:#f6f3fc;border-radius:10px;font-size:12px}.playground-sources small{color:#65708a}.playground-result pre{max-width:100%;overflow-wrap:anywhere}
+
+/* Step 2.1: Per-turn Latency Waterfall */
+.latency-waterfall { margin: 14px 0; padding: 14px 16px; border: 1px solid #e5e7eb; border-radius: 12px; background: #fafafe; }
+.latency-waterfall-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.latency-waterfall-header h4 { margin: 0; font-size: 0.95rem; font-weight: 600; color: #111827; }
+.latency-waterfall-header p { margin: 2px 0 0; font-size: 0.8rem; color: #6b7280; }
+.latency-waterfall-pills { display: flex; gap: 8px; flex-wrap: wrap; }
+.latency-pill { font-size: 0.78rem; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: #eef2ff; color: #4338ca; }
+.latency-pill.is-fast { background: #dcfce7; color: #166534; }
+.latency-pill.is-mid { background: #fef3c7; color: #92400e; }
+.latency-pill.is-slow { background: #fee2e2; color: #991b1b; }
+.latency-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.76rem; color: #4b5563; margin-bottom: 10px; }
+.latency-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.stage-dot { width: 9px; height: 9px; border-radius: 999px; display: inline-block; }
+.stage-dot.rag, .stage-seg.rag { background: #06b6d4; }
+.stage-dot.llm, .stage-seg.llm { background: #7c3aed; }
+.stage-dot.tts, .stage-seg.tts { background: #10b981; }
+.stage-dot.rest, .stage-seg.rest { background: #cbd5e1; }
+.latency-rows { display: flex; flex-direction: column; gap: 10px; }
+.latency-row { padding: 10px 12px; border-radius: 8px; background: #ffffff; border: 1px solid #eef0f4; }
+.latency-row-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 0.82rem; margin-bottom: 6px; color: #1f2937; }
+.latency-row-top code { font-size: 0.76rem; color: #6b7280; }
+.latency-bar { display: flex; width: 100%; height: 10px; border-radius: 999px; overflow: hidden; background: #f3f4f6; margin-bottom: 6px; }
+.stage-seg { display: block; height: 100%; }
+.latency-row-meta { display: flex; gap: 12px; flex-wrap: wrap; font-size: 0.75rem; color: #6b7280; }
