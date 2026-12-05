@@ -21,6 +21,85 @@ export function CalendarWidget() {
   const [service, setService] = useState<string>('Voice Consultation');
   const [bookingSuccessMsg, setBookingSuccessMsg] = useState<string | null>(null);
 
+  // Real Cal.com Integration state (per-workspace credentials)
+  const [calcomStatus, setCalcomStatus] = useState<{ configured: boolean; event_type_id: number | null; time_zone: string; key_hint: string } | null>(null);
+  const [calApiKey, setCalApiKey] = useState<string>('');
+  const [calEventTypeId, setCalEventTypeId] = useState<string>('');
+  const [calTimeZone, setCalTimeZone] = useState<string>('Asia/Kolkata');
+  const [calBusy, setCalBusy] = useState<boolean>(false);
+  const [calMessage, setCalMessage] = useState<string>('');
+  const [calSlotsPreview, setCalSlotsPreview] = useState<string[]>([]);
+
+  const fetchCalcomConfig = async () => {
+    try {
+      const res = await fetch('/api/calcom/config');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.calcom) {
+        setCalcomStatus(data.calcom);
+        if (data.calcom.event_type_id && !calEventTypeId) setCalEventTypeId(String(data.calcom.event_type_id));
+        if (data.calcom.time_zone) setCalTimeZone(data.calcom.time_zone);
+      }
+    } catch {
+      // Ignore optional fetch error
+    }
+  };
+
+  const handleSaveCalcom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!calApiKey.trim() || !calEventTypeId.trim()) {
+      setCalMessage('Enter your Cal.com API key and Event Type ID.');
+      return;
+    }
+    setCalBusy(true); setCalMessage('');
+    try {
+      const res = await fetch('/api/calcom/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ api_key: calApiKey.trim(), event_type_id: Number(calEventTypeId), time_zone: calTimeZone.trim() || 'Asia/Kolkata' }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || 'Could not save Cal.com credentials.');
+      setCalcomStatus(data.calcom);
+      setCalApiKey('');
+      setCalMessage('Cal.com connected! Your voice agents can now check real slots (calcom_check_slots) and book meetings (calcom_book_meeting).');
+    } catch (err) {
+      setCalMessage(err instanceof Error ? err.message : 'Failed to save Cal.com config.');
+    } finally {
+      setCalBusy(false);
+    }
+  };
+
+  const handleTestCalcom = async () => {
+    setCalBusy(true); setCalMessage(''); setCalSlotsPreview([]);
+    try {
+      const res = await fetch('/api/calcom/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || 'Cal.com verification failed.');
+      const slotsList: string[] = data.result?.available_slots || [];
+      setCalSlotsPreview(slotsList.slice(0, 6));
+      setCalMessage(`Verified live with Cal.com! Found ${data.result?.total_found ?? slotsList.length} open slots.`);
+    } catch (err) {
+      setCalMessage(err instanceof Error ? err.message : 'Cal.com test failed.');
+    } finally {
+      setCalBusy(false);
+    }
+  };
+
+  const handleDisconnectCalcom = async () => {
+    setCalBusy(true); setCalMessage(''); setCalSlotsPreview([]);
+    try {
+      const res = await fetch('/api/calcom/config', { method: 'DELETE' });
+      const data = await res.json();
+      if (res.ok && data.calcom) {
+        setCalcomStatus(data.calcom);
+        setCalMessage('Cal.com disconnected. Agent calendar tools disabled.');
+      }
+    } finally {
+      setCalBusy(false);
+    }
+  };
+
   const fetchCalendarData = async () => {
     try {
       // 1. Appointments
@@ -52,6 +131,7 @@ export function CalendarWidget() {
 
   useEffect(() => {
     fetchCalendarData();
+    void fetchCalcomConfig();
     // Auto-refresh periodically to catch voice bot bookings
     const interval = setInterval(fetchCalendarData, 6000);
     return () => clearInterval(interval);
@@ -114,6 +194,75 @@ export function CalendarWidget() {
         boxShadow: '0 8px 32px rgba(0, 0, 0, 0.3)',
       }}
     >
+      {/* Real Cal.com Client Calendar Connection */}
+      <form
+        onSubmit={handleSaveCalcom}
+        style={{
+          marginBottom: '1.25rem',
+          padding: '1rem 1.15rem',
+          borderRadius: '10px',
+          border: '1px solid #c7d2fe',
+          background: '#f8fafc',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.6rem' }}>
+          <div>
+            <strong style={{ fontSize: '0.95rem', color: '#111827' }}>Connect Real Calendar (Cal.com → Google / Outlook Sync)</strong>
+            <p style={{ margin: '0.15rem 0 0', fontSize: '0.8rem', color: '#4b5563' }}>
+              Enter your client&apos;s Cal.com API key and Event Type ID to enable live <code>calcom_check_slots</code> and <code>calcom_book_meeting</code> voice tools.
+            </p>
+          </div>
+          <span className={`latency-pill ${calcomStatus?.configured ? 'is-fast' : 'is-mid'}`}>
+            {calcomStatus?.configured ? `Connected (${calcomStatus.key_hint})` : 'Not Connected'}
+          </span>
+        </div>
+        <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <input
+            type="password"
+            className="form-input"
+            style={{ flex: '1 1 200px' }}
+            placeholder={calcomStatus?.configured ? 'Paste new Cal.com API key to update' : 'Cal.com API Key (cal_live_...)'}
+            value={calApiKey}
+            onChange={e => setCalApiKey(e.target.value)}
+          />
+          <input
+            type="number"
+            className="form-input"
+            style={{ width: '150px' }}
+            placeholder="Event Type ID"
+            value={calEventTypeId}
+            onChange={e => setCalEventTypeId(e.target.value)}
+          />
+          <input
+            type="text"
+            className="form-input"
+            style={{ width: '150px' }}
+            placeholder="Asia/Kolkata"
+            value={calTimeZone}
+            onChange={e => setCalTimeZone(e.target.value)}
+          />
+          <button type="submit" className="btn btn-primary" disabled={calBusy}>
+            {calBusy ? 'Saving…' : 'Save Credentials'}
+          </button>
+          {calcomStatus?.configured && (
+            <>
+              <button type="button" className="btn btn-secondary" disabled={calBusy} onClick={() => void handleTestCalcom()}>
+                Test Live Slots
+              </button>
+              <button type="button" className="btn btn-secondary" disabled={calBusy} onClick={() => void handleDisconnectCalcom()}>
+                Disconnect
+              </button>
+            </>
+          )}
+        </div>
+        {calMessage && <p role="status" style={{ margin: '0.55rem 0 0', fontSize: '0.8rem', color: '#4338ca' }}>{calMessage}</p>}
+        {calSlotsPreview.length > 0 && (
+          <div style={{ marginTop: '0.5rem', fontSize: '0.78rem', color: '#166534' }}>
+            <strong>Live open slots:</strong> {calSlotsPreview.join(' · ')}
+          </div>
+        )}
+      </form>
+
       {/* Widget Header */}
       <div
         style={{

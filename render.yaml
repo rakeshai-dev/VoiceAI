@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: voiceai-demo
+    name: voiceai-studio
     runtime: docker
     plan: free
     healthCheckPath: /health/live
@@ -13,10 +13,16 @@ services:
         value: live
       - key: VOICEAI_SPEECH_MODE
         value: cloud
+      - key: VOICEAI_FAST_VOICE
+        value: "true"
+      - key: VOICEAI_CARTESIA_WS
+        value: "true"
       - key: VOICEAI_PUBLIC_LIVE
         value: "false"
       - key: VOICEAI_LEGACY_DEMO
         value: "false"
+      - key: CORS_ORIGIN
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: MONGODB_URI
@@ -24,12 +30,26 @@ services:
       - key: VOICEAI_REQUIRE_MONGODB
         value: "true"
       - key: MONGODB_DB_NAME
-        value: voiceai_demo
+        value: voiceai
+      - key: OPENROUTER_API_KEY
+        sync: false
       - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
         sync: false
       - key: DEEPGRAM_API_KEY
         sync: false
       - key: CARTESIA_API_KEY
+        sync: false
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: SARVAM_TTS_MODEL
+        value: bulbul:v3
+      - key: LIVEKIT_URL
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
         sync: false
       - key: CLOUDINARY_CLOUD_NAME
         sync: false

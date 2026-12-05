@@ -1,6 +1,9 @@
 import { Router, Request, Response } from 'express';
 import { asyncHandler } from '../middleware/errorHandler';
 import { getAllToolsMap, registerCustomTool, updateTool, deleteCustomTool, fetchLiveWeather } from '../services/tools';
+import { executeSignedWebhook, isSafeWebhookUrl } from '../services/webhook_tool';
+import { workspaceId } from '../middleware/workspace';
+import { bookWorkspaceAppointment, findWorkspaceBooking, getWorkspaceAvailableSlots } from './workspace_tools';
 
 const router = Router();
 
@@ -14,7 +17,7 @@ router.get(
       label: tool.label || tool.name,
       description: tool.description,
       parameters: tool.parameters,
-      execution_type: tool.execution_type || (tool.name === 'get_weather' ? 'live_weather' : 'mock'),
+      execution_type: tool.execution_type || (tool.name === 'get_weather' ? 'live_weather' : ['check_availability', 'book_appointment', 'check_booking'].includes(tool.name) ? 'live_calendar' : 'mock'),
       mock_response: tool.mock_response,
       webhook_url: tool.webhook_url,
       is_custom: !!tool.is_custom,
@@ -41,6 +44,13 @@ router.post(
     }
 
     const cleanName = name.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
+    const resolvedType = execution_type || (webhook_url ? 'webhook' : 'mock');
+    if (resolvedType === 'webhook' && (!webhook_url || !isSafeWebhookUrl(webhook_url))) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Webhook tools require a valid public HTTPS URL.' },
+      });
+    }
 
     registerCustomTool({
       name: cleanName,
@@ -53,7 +63,7 @@ router.post(
         },
         required: ['query'],
       },
-      execution_type: execution_type || 'mock',
+      execution_type: resolvedType,
       mock_response,
       webhook_url,
     });
@@ -142,9 +152,24 @@ router.post(
     }
 
     try {
+      const ws = workspaceId(req) || 'default';
       let result;
       if (tool.name === 'get_weather' && (!tool.execution_type || tool.execution_type === 'live_weather')) {
         result = await fetchLiveWeather(executionArgs.location || 'New Delhi');
+      } else if (tool.name === 'check_availability') {
+        result = getWorkspaceAvailableSlots(ws, executionArgs.date);
+      } else if (tool.name === 'book_appointment') {
+        result = await bookWorkspaceAppointment(ws, 'tool_test', executionArgs);
+      } else if (tool.name === 'check_booking') {
+        result = findWorkspaceBooking(ws, executionArgs.booking_id || executionArgs.customer_name || executionArgs.date || '');
+      } else if (tool.execution_type === 'webhook' && tool.webhook_url) {
+        result = await executeSignedWebhook({
+          url: tool.webhook_url,
+          toolName: tool.name,
+          args: executionArgs,
+          workspaceId: ws,
+          agentId: 'tool_test',
+        });
       } else if (typeof tool.handler === 'function') {
         result = await tool.handler(executionArgs);
       } else if (tool.mock_response) {

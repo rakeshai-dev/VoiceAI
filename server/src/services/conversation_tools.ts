@@ -2,6 +2,15 @@ import { z } from 'zod';
 import { AgentRecord } from '../models/agent.model';
 import { createDemoTools, fetchLiveWeather } from './tools';
 import { executeSignedWebhook } from './webhook_tool';
+import { bookCalcomMeeting, fetchCalcomSlots, getCalcomRecord } from './calcom';
+
+interface CalendarHandlers {
+  getSlots: (workspace: string, date?: unknown) => unknown;
+  book: (workspace: string, agentId: string, args: any) => Promise<unknown>;
+  find: (workspace: string, query: string) => unknown;
+}
+let calendarHandlers: CalendarHandlers | null = null;
+export function registerWorkspaceCalendarHandlers(handlers: CalendarHandlers) { calendarHandlers = handlers; }
 
 interface Fixture { id: string; workspace_id: string; kind: string; name: string; value: string; notes: string }
 let fixtures: () => Fixture[] = () => [];
@@ -16,11 +25,28 @@ export function conversationTools(workspace: string, agent: AgentRecord): Conver
     name: tool.name,
     description: tool.name === 'get_weather'
       ? 'Get current live real-time weather and temperature for any city or location.'
+      : tool.name === 'check_availability'
+      ? 'Check real open appointment slots in the workspace calendar for a given date.'
+      : tool.name === 'book_appointment'
+      ? 'Book and save a real appointment in the workspace calendar.'
+      : tool.name === 'check_booking'
+      ? 'Look up a real booked appointment in the workspace calendar by booking ID, customer name, or date.'
+      : tool.execution_type === 'webhook'
+      ? `LIVE WEBHOOK: ${tool.description}`
       : 'SIMULATION ONLY: ' + tool.description,
     parameters: { ...tool.parameters, additionalProperties: false },
     execute: (args: any, signal?: AbortSignal) => {
       if (process.env.NODE_ENV !== 'test' && tool.name === 'get_weather') {
         return fetchLiveWeather(args.location, signal);
+      }
+      if (process.env.NODE_ENV !== 'test' && tool.name === 'check_availability' && calendarHandlers) {
+        return calendarHandlers.getSlots(workspace, args.date);
+      }
+      if (process.env.NODE_ENV !== 'test' && tool.name === 'book_appointment' && calendarHandlers) {
+        return calendarHandlers.book(workspace, agent.id, args);
+      }
+      if (process.env.NODE_ENV !== 'test' && tool.name === 'check_booking' && calendarHandlers) {
+        return calendarHandlers.find(workspace, args.booking_id || args.customer_name || args.date || '');
       }
       if (tool.name === 'get_weather') {
         return {
@@ -74,6 +100,39 @@ return { mode: 'simulation', external_request: false, tool: tool.name, arguments
   }));
 
   const selected = tools.filter(tool => agent.assigned_tools.includes(tool.name));
+  if (getCalcomRecord(workspace, agent.id)) {
+    selected.push(
+      {
+        name: 'calcom_check_slots',
+        description: 'Check real available calendar slots on this agent’s connected Cal.com / Google Calendar.',
+        parameters: {
+          type: 'object',
+          properties: {
+            start_date: { type: 'string', description: 'Optional start date YYYY-MM-DD' },
+            end_date: { type: 'string', description: 'Optional end date YYYY-MM-DD' },
+          },
+          additionalProperties: false,
+        },
+        execute: (args: any, signal?: AbortSignal) => fetchCalcomSlots(workspace, agent.id, args.start_date, args.end_date, signal),
+      },
+      {
+        name: 'calcom_book_meeting',
+        description: 'Book a real meeting on this agent’s connected Cal.com / Google Calendar and send a calendar invite.',
+        parameters: {
+          type: 'object',
+          properties: {
+            start: { type: 'string', description: 'ISO 8601 start time from calcom_check_slots (e.g. 2026-12-06T10:30:00Z)' },
+            attendee_name: { type: 'string', description: 'Full name of the caller' },
+            attendee_email: { type: 'string', description: 'Email address of the caller for the calendar invite' },
+            attendee_phone: { type: 'string', description: 'Optional phone number' },
+          },
+          required: ['start', 'attendee_name', 'attendee_email'],
+          additionalProperties: false,
+        },
+        execute: (args: any, signal?: AbortSignal) => bookCalcomMeeting(workspace, agent.id, args, signal),
+      }
+    );
+  }
   for (const record of fixtures()) {
     if (record.workspace_id !== workspace || record.kind !== 'tool' || !agent.assigned_tools.includes(record.id)) continue;
     selected.push({

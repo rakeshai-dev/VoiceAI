@@ -51,6 +51,7 @@ __pycache__/
 /PLAN.md
 
 server/data/workspace_tools.json
+server/data/calcom_integrations.json
 server/data/recordings.json
 server/data/recordings/*.webm
 .mcp.json

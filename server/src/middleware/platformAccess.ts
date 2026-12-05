@@ -27,6 +27,7 @@ export function platformAccess(req: Request, res: Response, next: NextFunction) 
       if (route.startsWith('/agents')) return next();
       if (route.startsWith('/conversations')) return next();
       if (route.startsWith('/livekit')) return next();
+      if (route.startsWith('/calcom')) return next();
       if (route.startsWith('/knowledge') && route !== '/knowledge/seed') return next();
       if (route === '/playground/test' && req.method === 'POST') {
         const id = req.body.agent_id;

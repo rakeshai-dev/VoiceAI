@@ -39,6 +39,7 @@ import voiceRoutes from './routes/voices';
 import authRoutes from './routes/auth';
 import conversationRoutes from './routes/conversations';
 import livekitRoutes from './routes/livekit';
+import calcomRoutes from './routes/calcom';
 import publicRoutes from './routes/public';
 import { platformAccess } from './middleware/platformAccess';
 import { legacyDemo } from './middleware/workspace';
@@ -121,6 +122,7 @@ app.use('/api/calendar', (req, res, next) => legacyDemo() ? next() : privateCale
 app.use('/api/conversations', conversationRoutes);
 app.use('/api/conversations', speechRoutes);
 app.use('/api/livekit', livekitRoutes);
+app.use('/api/calcom', calcomRoutes);
 app.use('/api/sessions', sessionRoutes);
 app.use('/api/transcripts', transcriptRoutes);
 app.use('/api/tools', toolRoutes);

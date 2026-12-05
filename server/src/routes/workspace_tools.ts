@@ -1,4 +1,4 @@
-import { registerConversationFixtures } from '../services/conversation_tools';
+import { registerConversationFixtures, registerWorkspaceCalendarHandlers } from '../services/conversation_tools';
 import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import crypto from 'crypto';
@@ -83,10 +83,75 @@ privatePhoneRouter.post('/softphone/hangup', (_req, res) => res.json({ success: 
 export const privateCalendarRouter = Router();
 const slots = ['09:00 AM', '10:30 AM', '11:30 AM', '01:30 PM', '02:30 PM', '03:45 PM', '04:30 PM'];
 function dateValue(input: unknown) {
-  if (input === 'today' || input == null) return new Date().toISOString().slice(0, 10);
+  if (input === 'today' || input == null || input === '') return new Date().toISOString().slice(0, 10);
   if (input === 'tomorrow') return new Date(Date.now() + 86400000).toISOString().slice(0, 10);
   return z.string().regex(/^\d{4}-\d{2}-\d{2}$/).parse(input);
 }
+
+export function getWorkspaceAvailableSlots(workspace: string, dateInput?: unknown) {
+  const date = dateValue(dateInput);
+  const taken = records
+    .filter(value => value.workspace_id === workspace && value.kind === 'appointment')
+    .map(value => JSON.parse(value.value))
+    .filter(value => value.date === date);
+  const available = slots.filter(slot => !taken.some(value => value.time === slot));
+  return { mode: 'live_calendar', live: true, date, available_slots: available, booked_count: taken.length };
+}
+
+export async function bookWorkspaceAppointment(workspace: string, agentId: string, args: { customer_name?: string; customer_phone?: string; date?: string; time?: string; service?: string; notes?: string }) {
+  const date = dateValue(args.date);
+  const available = getWorkspaceAvailableSlots(workspace, date).available_slots;
+  const rawTime = (args.time || '').trim().toUpperCase();
+  const matchedSlot = slots.find(s => s.toUpperCase() === rawTime || s.toUpperCase().startsWith(rawTime) && rawTime.length >= 4) || available[0];
+  if (!matchedSlot) {
+    return { mode: 'live_calendar', live: true, booked: false, error: `No open slots left on ${date}.` };
+  }
+  const appointment = {
+    id: crypto.randomUUID(),
+    customer_name: (args.customer_name || 'Guest Caller').trim().slice(0, 120),
+    customer_phone: (args.customer_phone || '').trim().slice(0, 40),
+    date,
+    time: matchedSlot,
+    service: (args.service || 'Consultation').trim().slice(0, 120),
+    notes: (args.notes || `Booked via voice agent`).trim().slice(0, 4000),
+    status: 'confirmed',
+    created_at: new Date().toISOString(),
+  };
+  let conflict = false;
+  await mutate(() => {
+    if (records.some(value => value.kind === 'appointment' && value.workspace_id === workspace && JSON.parse(value.value).date === date && JSON.parse(value.value).time === matchedSlot)) {
+      conflict = true;
+      return;
+    }
+    records = [...records, { id: appointment.id, workspace_id: workspace, kind: 'appointment', name: appointment.customer_name, agent_id: agentId, value: JSON.stringify(appointment), notes: appointment.notes, created_at: Date.now() }];
+  });
+  if (conflict) {
+    return { mode: 'live_calendar', live: true, booked: false, error: `Slot ${matchedSlot} on ${date} is already booked.`, available_slots: getWorkspaceAvailableSlots(workspace, date).available_slots };
+  }
+  return { mode: 'live_calendar', live: true, booked: true, appointment };
+}
+
+export function findWorkspaceBooking(workspace: string, query: string) {
+  const q = String(query || '').trim().toLowerCase();
+  const all = records
+    .filter(value => value.workspace_id === workspace && value.kind === 'appointment')
+    .map(value => JSON.parse(value.value));
+  const matches = !q
+    ? all.slice(-5)
+    : all.filter(item =>
+        String(item.id || '').toLowerCase().includes(q) ||
+        String(item.customer_name || '').toLowerCase().includes(q) ||
+        String(item.customer_phone || '').toLowerCase().includes(q) ||
+        String(item.date || '').toLowerCase().includes(q)
+      );
+  return { mode: 'live_calendar', live: true, found: matches.length > 0, count: matches.length, bookings: matches.slice(0, 5) };
+}
+
+registerWorkspaceCalendarHandlers({
+  getSlots: getWorkspaceAvailableSlots,
+  book: bookWorkspaceAppointment,
+  find: findWorkspaceBooking,
+});
 privateCalendarRouter.get('/appointments', (req, res) => res.json({ success: true, appointments: records.filter(value => value.workspace_id === workspaceId(req) && value.kind === 'appointment').map(value => JSON.parse(value.value)) }));
 privateCalendarRouter.get('/slots', asyncHandler(async (req: Request, res: Response) => {
   const date = dateValue(req.query.date);

@@ -50,9 +50,10 @@ export function AgentsTab({ agents, loading = false, error, onRetry, activeAgent
     name: string;
     label?: string;
     description: string;
-    execution_type?: 'live_weather' | 'webhook' | 'mock';
+    execution_type?: 'live_weather' | 'live_calendar' | 'webhook' | 'mock';
     mock_response?: string;
     webhook_url?: string;
+    parameters?: Record<string, unknown>;
     is_custom?: boolean;
   }
   const [tools, setTools] = useState<ToolItem[]>([]);
@@ -65,9 +66,10 @@ export function AgentsTab({ agents, loading = false, error, onRetry, activeAgent
     name: '',
     label: '',
     description: '',
-    execution_type: 'mock' as 'live_weather' | 'webhook' | 'mock',
+    execution_type: 'webhook' as 'live_weather' | 'live_calendar' | 'webhook' | 'mock',
     mock_response: '{\n  "status": "success",\n  "message": "Custom tool result"\n}',
     webhook_url: '',
+    parameters_schema: '{\n  "type": "object",\n  "properties": {\n    "customer_name": { "type": "string", "description": "Full name of the caller" },\n    "issue": { "type": "string", "description": "Summary of the request or ticket" }\n  },\n  "required": ["issue"]\n}',
   });
   const [toolTestArgs, setToolTestArgs] = useState('{"location": "Delhi"}');
   const [toolTestResult, setToolTestResult] = useState<string | null>(null);
@@ -77,6 +79,72 @@ export function AgentsTab({ agents, loading = false, error, onRetry, activeAgent
   const [quickTestResult, setQuickTestResult] = useState<string | null>(null);
   const [quickTestTool, setQuickTestTool] = useState<string>('');
   const [saving, setSaving] = useState(false); const [saveError, setSaveError] = useState('');
+
+  // Per-agent Cal.com calendar credentials
+  const [agentCalcom, setAgentCalcom] = useState<{ configured: boolean; event_type_id: number | null; time_zone: string; key_hint: string } | null>(null);
+  const [calKeyInput, setCalKeyInput] = useState('');
+  const [calEventIdInput, setCalEventIdInput] = useState('');
+  const [calTzInput, setCalTzInput] = useState('Asia/Kolkata');
+  const [calBusy, setCalBusy] = useState(false);
+  const [calMsg, setCalMsg] = useState('');
+  const [calSlots, setCalSlots] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!editingId) { setAgentCalcom(null); setCalKeyInput(''); setCalEventIdInput(''); setCalMsg(''); setCalSlots([]); return; }
+    let cancelled = false;
+    void fetch(`/api/calcom/agents/${editingId}`).then(async res => {
+      if (!res.ok || cancelled) return;
+      const data = await res.json();
+      if (!cancelled && data.calcom) {
+        setAgentCalcom(data.calcom);
+        setCalEventIdInput(data.calcom.event_type_id ? String(data.calcom.event_type_id) : '');
+        setCalTzInput(data.calcom.time_zone || 'Asia/Kolkata');
+        setCalKeyInput(''); setCalMsg(''); setCalSlots([]);
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [editingId]);
+
+  const saveAgentCalcom = async () => {
+    if (!editingId || !calKeyInput.trim() || !calEventIdInput.trim()) { setCalMsg('Enter this agent’s Cal.com API key and Event Type ID.'); return; }
+    setCalBusy(true); setCalMsg('');
+    try {
+      const res = await fetch(`/api/calcom/agents/${editingId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ api_key: calKeyInput.trim(), event_type_id: Number(calEventIdInput), time_zone: calTzInput.trim() || 'Asia/Kolkata' }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || 'Could not save Cal.com credentials.');
+      setAgentCalcom(data.calcom); setCalKeyInput('');
+      setCalMsg('Saved! This agent now has live calcom_check_slots and calcom_book_meeting tools.');
+    } catch (err) { setCalMsg(err instanceof Error ? err.message : 'Save failed.'); }
+    finally { setCalBusy(false); }
+  };
+
+  const testAgentCalcom = async () => {
+    if (!editingId) return;
+    setCalBusy(true); setCalMsg(''); setCalSlots([]);
+    try {
+      const res = await fetch(`/api/calcom/agents/${editingId}/test`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || 'Cal.com test failed.');
+      const list: string[] = data.result?.available_slots || [];
+      setCalSlots(list.slice(0, 6));
+      setCalMsg(`Verified live with Cal.com! Found ${data.result?.total_found ?? list.length} open slots for this agent.`);
+    } catch (err) { setCalMsg(err instanceof Error ? err.message : 'Cal.com test failed.'); }
+    finally { setCalBusy(false); }
+  };
+
+  const disconnectAgentCalcom = async () => {
+    if (!editingId) return;
+    setCalBusy(true); setCalMsg(''); setCalSlots([]);
+    try {
+      const res = await fetch(`/api/calcom/agents/${editingId}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (res.ok && data.calcom) { setAgentCalcom(data.calcom); setCalMsg('Cal.com disconnected for this agent.'); }
+    } finally { setCalBusy(false); }
+  };
 
 
   const [library, setLibrary] = useState(false); const [voices, setVoices] = useState<Array<{ id: string; name: string }>>([]);
@@ -142,11 +210,12 @@ export function AgentsTab({ agents, loading = false, error, onRetry, activeAgent
       name: '',
       label: '',
       description: '',
-      execution_type: 'mock',
+      execution_type: 'webhook',
       mock_response: '{\n  "status": "success",\n  "message": "Custom tool response"\n}',
       webhook_url: '',
+      parameters_schema: '{\n  "type": "object",\n  "properties": {\n    "customer_name": { "type": "string", "description": "Full name of the caller" },\n    "issue": { "type": "string", "description": "Summary of the request or ticket" }\n  },\n  "required": ["issue"]\n}',
     });
-    setToolTestArgs('{}');
+    setToolTestArgs('{\n  "customer_name": "Rakesh",\n  "issue": "Need order update"\n}');
     setToolTestResult(null);
     setToolModalError('');
     setToolEditorOpen(true);
@@ -158,9 +227,18 @@ export function AgentsTab({ agents, loading = false, error, onRetry, activeAgent
       name: tool.id,
       label: tool.label || tool.name,
       description: tool.description,
-      execution_type: tool.execution_type || (tool.id === 'get_weather' ? 'live_weather' : 'mock'),
+      execution_type: tool.execution_type || (tool.id === 'get_weather' ? 'live_weather' : 'webhook'),
       mock_response: tool.mock_response || '{\n  "status": "success"\n}',
       webhook_url: tool.webhook_url || '',
+      parameters_schema: JSON.stringify(
+        tool.parameters || {
+          type: 'object',
+          properties: { query: { type: 'string', description: 'Input value from caller' } },
+          required: ['query'],
+        },
+        null,
+        2
+      ),
     });
     setToolTestArgs(tool.id === 'get_weather' ? '{"location": "Delhi"}' : tool.id === 'check_booking' ? '{"booking_id": "BK-101"}' : '{}');
     setToolTestResult(null);
@@ -236,21 +314,36 @@ export function AgentsTab({ agents, loading = false, error, onRetry, activeAgent
       const isEdit = !!editingTool;
       const url = isEdit ? `/api/tools/${editingTool.id}` : '/api/tools';
       const method = isEdit ? 'PUT' : 'POST';
+      let parsedParameters: Record<string, unknown> | undefined;
+      if (cleanName === 'get_weather') {
+        parsedParameters = {
+          type: 'object',
+          properties: { location: { type: 'string', description: 'City name or location' } },
+          required: ['location'],
+        };
+      } else if (toolDraft.parameters_schema.trim()) {
+        try {
+          parsedParameters = JSON.parse(toolDraft.parameters_schema);
+        } catch {
+          setToolModalError('Parameters JSON Schema must be valid JSON.');
+          setToolSaving(false);
+          return;
+        }
+      }
+      if (toolDraft.execution_type === 'webhook' && !toolDraft.webhook_url.trim().startsWith('https://')) {
+        setToolModalError('Webhook Endpoint URL must start with https://');
+        setToolSaving(false);
+        return;
+      }
       const payload: any = {
         name: cleanName,
         label: toolDraft.label.trim() || cleanName,
         description: toolDraft.description.trim(),
         execution_type: toolDraft.execution_type,
         mock_response: toolDraft.mock_response,
-        webhook_url: toolDraft.webhook_url,
+        webhook_url: toolDraft.webhook_url.trim(),
+        ...(parsedParameters ? { parameters: parsedParameters } : {}),
       };
-      if (cleanName === 'get_weather') {
-        payload.parameters = {
-          type: 'object',
-          properties: { location: { type: 'string', description: 'City name or location' } },
-          required: ['location'],
-        };
-      }
       const res = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
@@ -323,8 +416,38 @@ export function AgentsTab({ agents, loading = false, error, onRetry, activeAgent
               </div>
 
               <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 8, padding: '10px 14px', marginBottom: 14, fontSize: 12, color: '#166534', lineHeight: 1.5 }}>
-                ⚡ <strong>Live Data Fetching:</strong> Tools like <em>get_weather</em> fetch real-time forecasts from the Open-Meteo live API. You can also create external Webhooks or Mock tools and test their live execution below.
+                ⚡ <strong>Real Live Tools:</strong> <em>get_weather</em> fetches live Open-Meteo forecasts. Connect <strong>this agent&apos;s own Cal.com calendar</strong> below, or use <strong>+ Create Custom Tool</strong> for any client&apos;s HTTPS webhook.
               </div>
+
+              {editingId && (
+                <div style={{ marginBottom: 16, padding: '12px 14px', borderRadius: 10, border: '1px solid #c7d2fe', background: '#f8fafc' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+                    <div>
+                      <strong style={{ fontSize: 13, color: '#111827' }}>📅 Agent Calendar (Cal.com → Google / Outlook Sync)</strong>
+                      <small style={{ display: 'block', color: '#4b5563', marginTop: 2 }}>
+                        Private to <strong>{draft.name || 'this agent'}</strong> only. Enables live <code>calcom_check_slots</code> and <code>calcom_book_meeting</code>.
+                      </small>
+                    </div>
+                    <span className={`latency-pill ${agentCalcom?.configured ? 'is-fast' : 'is-mid'}`}>
+                      {agentCalcom?.configured ? `Connected (${agentCalcom.key_hint})` : 'Not Connected'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <input type="password" className="form-input" style={{ flex: '1 1 190px' }} placeholder={agentCalcom?.configured ? 'Paste new Cal.com API key to update' : 'Cal.com API Key (cal_live_...)'} value={calKeyInput} onChange={e => setCalKeyInput(e.target.value)} />
+                    <input type="number" className="form-input" style={{ width: 135 }} placeholder="Event Type ID" value={calEventIdInput} onChange={e => setCalEventIdInput(e.target.value)} />
+                    <input type="text" className="form-input" style={{ width: 135 }} placeholder="Asia/Kolkata" value={calTzInput} onChange={e => setCalTzInput(e.target.value)} />
+                    <button type="button" className="btn btn-primary" disabled={calBusy} onClick={() => void saveAgentCalcom()}>{calBusy ? 'Saving…' : 'Save Calendar'}</button>
+                    {agentCalcom?.configured && (
+                      <>
+                        <button type="button" className="btn btn-secondary" disabled={calBusy} onClick={() => void testAgentCalcom()}>Test Live Slots</button>
+                        <button type="button" className="btn btn-secondary" disabled={calBusy} onClick={() => void disconnectAgentCalcom()}>Disconnect</button>
+                      </>
+                    )}
+                  </div>
+                  {calMsg && <p role="status" style={{ margin: '8px 0 0', fontSize: 12, color: '#4338ca' }}>{calMsg}</p>}
+                  {calSlots.length > 0 && <p style={{ margin: '6px 0 0', fontSize: 12, color: '#166534' }}><strong>Live open slots:</strong> {calSlots.join(' · ')}</p>}
+                </div>
+              )}
 
               {toolsLoading && <p role="status">Loading tools…</p>}
               {toolsError && (
@@ -346,7 +469,7 @@ export function AgentsTab({ agents, loading = false, error, onRetry, activeAgent
               )}
 
               <div className="agent-tool-list">
-                {tools.map(tool => (
+                {tools.filter(tool => tool.id === 'get_weather' || tool.execution_type === 'webhook').map(tool => (
                   <div key={tool.id} className="agent-tool-option" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, padding: 14 }}>
                     <label style={{ display: 'flex', gap: 12, alignItems: 'flex-start', flex: 1, cursor: 'pointer', margin: 0 }}>
                       <input
@@ -368,11 +491,11 @@ export function AgentsTab({ agents, loading = false, error, onRetry, activeAgent
                               padding: '2px 7px',
                               borderRadius: 9999,
                               letterSpacing: '0.04em',
-                              background: tool.execution_type === 'live_weather' || tool.id === 'get_weather' ? '#e0f2fe' : tool.execution_type === 'webhook' ? '#dcfce7' : '#f1f5f9',
-                              color: tool.execution_type === 'live_weather' || tool.id === 'get_weather' ? '#0284c7' : tool.execution_type === 'webhook' ? '#16a34a' : '#475569',
+                              background: tool.execution_type === 'live_weather' || tool.id === 'get_weather' ? '#e0f2fe' : tool.execution_type === 'live_calendar' || ['check_availability', 'book_appointment', 'check_booking'].includes(tool.id) ? '#ede9fe' : tool.execution_type === 'webhook' ? '#dcfce7' : '#f1f5f9',
+                              color: tool.execution_type === 'live_weather' || tool.id === 'get_weather' ? '#0284c7' : tool.execution_type === 'live_calendar' || ['check_availability', 'book_appointment', 'check_booking'].includes(tool.id) ? '#6d28d9' : tool.execution_type === 'webhook' ? '#16a34a' : '#475569',
                             }}
                           >
-                            {tool.execution_type === 'live_weather' || tool.id === 'get_weather' ? '⚡ Live Fetch' : tool.execution_type === 'webhook' ? '🌐 Webhook' : '📦 Mock'}
+                            {tool.execution_type === 'live_weather' || tool.id === 'get_weather' ? '⚡ Live Weather' : tool.execution_type === 'live_calendar' || ['check_availability', 'book_appointment', 'check_booking'].includes(tool.id) ? '📅 Live Calendar' : tool.execution_type === 'webhook' ? '🌐 Live Webhook' : '📦 Custom'}
                           </span>
                         </div>
                         <small style={{ display: 'block', marginTop: 4, color: '#64748b' }}>{tool.description}</small>
@@ -484,16 +607,32 @@ export function AgentsTab({ agents, loading = false, error, onRetry, activeAgent
             {toolDraft.execution_type === 'webhook' && (
               <div style={{ marginBottom: 14 }}>
                 <label style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 4 }}>
-                  Webhook Endpoint URL <span style={{ color: '#ef4444' }}>*</span>
+                  Live Backend Webhook URL (HTTPS) <span style={{ color: '#ef4444' }}>*</span>
                 </label>
                 <input
                   className="form-input"
                   value={toolDraft.webhook_url}
                   onChange={e => setToolDraft(prev => ({ ...prev, webhook_url: e.target.value }))}
-                  placeholder="https://api.yourdomain.com/tools/lookup"
+                  placeholder="https://api.yourbackend.com/tickets"
                 />
+                <small style={{ display: 'block', marginTop: 4, color: '#64748b' }}>
+                  VoiceAI sends an HMAC-SHA256 signed POST (<code>X-VoiceAI-Signature</code>) with <code>{'{ event, tool, workspace_id, agent_id, arguments }'}</code>.
+                </small>
               </div>
             )}
+
+            <div style={{ marginBottom: 14 }}>
+              <label style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 4 }}>
+                Parameters JSON Schema (what details the agent extracts &amp; sends)
+              </label>
+              <textarea
+                className="form-input"
+                rows={6}
+                style={{ fontFamily: 'monospace', fontSize: 12 }}
+                value={toolDraft.parameters_schema}
+                onChange={e => setToolDraft(prev => ({ ...prev, parameters_schema: e.target.value }))}
+              />
+            </div>
 
             {toolDraft.execution_type === 'mock' && (
               <div style={{ marginBottom: 14 }}>
