@@ -1,4 +1,5 @@
 import { speechSegments } from '../../../shared/speechSegments';
+import { AcousticVadDetector } from '../../../shared/acousticVad';
 import { PCMDecoder, PCMPlayback } from './pcmPlayback';
 // Provider keys never leave the backend. The websocket ticket is single-use and session-bound.
 export class DeepgramRecognition {
@@ -12,7 +13,9 @@ export class DeepgramRecognition {
  onerror: ((event: { error: string; message?: string }) => void) | null = null;
  onresult: ((event: unknown) => void) | null = null;
  onutteranceend: (() => void) | null = null;
+ onacousticbargein: (() => void) | null = null;
  private captureStarted = 0; private socket?: WebSocket; private recorder?: MediaRecorder; private stream?: MediaStream;
+ private vadContext?: AudioContext; private vadTimer?: ReturnType<typeof setInterval>;
  private aborter = new AbortController(); private ended = false;
  constructor(private sessionId: string) {}
  start() { void this.connect(); }
@@ -25,6 +28,7 @@ export class DeepgramRecognition {
    this.progress('Waiting for Chrome microphone permission');
    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
    if (this.ended) { stream.getTracks().forEach(track => track.stop()); return; } this.stream = stream;
+   this.startAcousticVad(stream);
    this.progress('Microphone allowed — authorizing speech connection');
    const response = await fetch('/api/conversations/' + this.sessionId + '/speech-ticket', { method: 'POST', signal: this.aborter.signal });
    const data = await response.json(); if (!response.ok) throw new Error(data.error?.message || 'Could not start Deepgram.');
@@ -48,7 +52,27 @@ export class DeepgramRecognition {
    socket.onclose = () => { if (!this.ended) { this.cleanup(); this.onend?.(); } };
   } catch (error) { if (!this.ended) { const name = error instanceof Error ? error.name : ''; this.fail(name === 'NotAllowedError' ? 'Microphone access is blocked. Allow the microphone for this site in Chrome and Windows privacy settings, then resume.' : name === 'NotFoundError' ? 'No microphone was found. Connect a microphone and resume.' : name === 'NotReadableError' ? 'Chrome cannot open the microphone. Check Windows microphone access and close other apps using the device.' : error instanceof Error ? error.message : 'Could not start microphone audio.'); } }
  }
- private cleanup() { this.ended = true; this.aborter.abort(); if (this.recorder?.state === 'recording') this.recorder.stop(); this.stream?.getTracks().forEach(track => track.stop()); this.socket?.close(); }
+ private startAcousticVad(stream: MediaStream) {
+  if (typeof AudioContext === 'undefined') return;
+  try {
+   const ctx = new AudioContext();
+   this.vadContext = ctx;
+   const source = ctx.createMediaStreamSource(stream);
+   const analyser = ctx.createAnalyser();
+   analyser.fftSize = 1024;
+   source.connect(analyser);
+   const buffer = new Float32Array(analyser.fftSize);
+   const vad = new AcousticVadDetector();
+   this.vadTimer = setInterval(() => {
+    if (this.ended) return;
+    analyser.getFloatTimeDomainData(buffer);
+    if (vad.processFrame(buffer).isSpeechStart) this.onacousticbargein?.();
+   }, 40);
+  } catch {
+   // Fall back gracefully to transcript-driven barge-in if Web Audio is unavailable.
+  }
+ }
+ private cleanup() { this.ended = true; this.aborter.abort(); if (this.vadTimer) clearInterval(this.vadTimer); this.vadTimer = undefined; void this.vadContext?.close().catch(() => {}); this.vadContext = undefined; if (this.recorder?.state === 'recording') this.recorder.stop(); this.stream?.getTracks().forEach(track => track.stop()); this.socket?.close(); }
  abort() { this.cleanup(); }
 }
 export class CartesiaSynthesis {

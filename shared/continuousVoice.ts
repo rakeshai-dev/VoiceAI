@@ -34,7 +34,7 @@ export class ContinuousVoice {
   private update(patch: Partial<VoiceState>) { this.state = { ...this.state, ...patch }; this.deps.changed({ ...this.state }); }
   private clearTimers() { clearTimeout(this.startup); clearTimeout(this.retry); clearTimeout(this.endpoint); clearTimeout(this.watchdog); }
   private silence() { this.playback++; this.speech = null; clearTimeout(this.watchdog); this.deps.synthesis.cancel(); }
-  private disconnect() { const old = this.engine; this.engine = null; if (old) { old.onstart = old.onend = old.onerror = old.onresult = old.onprogress = old.onutteranceend = null; try { old.abort(); } catch {} } }
+  private disconnect() { const old = this.engine; this.engine = null; if (old) { old.onstart = old.onend = old.onerror = old.onresult = old.onprogress = old.onutteranceend = old.onacousticbargein = null; try { old.abort(); } catch {} } }
   pause() { this.epoch++; this.clearTimers(); this.disconnect(); this.silence(); this.finals = this.latest = ''; this.speechEnd = undefined; this.deps.interrupt(); this.update({ phase: 'paused', active: false, partial: '', detail: '' }); }
   dispose() { this.pause(); }
   private fail(error: string) { this.pause(); this.update({ phase: 'error', error }); }
@@ -50,6 +50,13 @@ export class ContinuousVoice {
       engine.lang = this.language; engine.continuous = true; engine.interimResults = true;
       engine.onprogress = (detail: string) => { if (token === this.epoch && this.state.active) this.update({ detail }); };
       engine.onutteranceend = () => { if (token === this.epoch && this.state.active && !this.latest.trim()) this.flush(); };
+      engine.onacousticbargein = () => {
+        if (token !== this.epoch || !this.state.active || this.state.phase !== 'speaking' || this.speakerMode) return;
+        this.bargeCandidate = 0;
+        this.silence();
+        this.deps.interrupt();
+        this.update({ phase: 'listening' });
+      };
       engine.onstart = () => {
         if (token !== this.epoch) return;
         clearTimeout(this.startup);
