@@ -10,6 +10,7 @@ export const knowledgeChunkSchema = z.object({
   metadata: z.object({ title: z.string(), filename: z.string(), token_count: count }).passthrough(),
   term_frequencies: z.record(z.number().nonnegative()).optional(),
   magnitude: z.number().nonnegative().optional(),
+  embedding: z.array(z.number()).optional(),
 }).passthrough();
 
 export type DocumentChunk = z.infer<typeof knowledgeChunkSchema>;

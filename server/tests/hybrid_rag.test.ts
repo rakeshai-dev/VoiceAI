@@ -1,0 +1,59 @@
+import { RAGEngine } from '../src/services/rag';
+import { cosineSimilarity } from '../src/services/embeddings';
+
+describe('Hybrid Semantic Vector RAG', () => {
+  test('matches paraphrased queries with zero overlapping keywords via semantic concept expansion', async () => {
+    const engine = new RAGEngine();
+    const agentId = 'agent_hybrid_test_' + Date.now();
+    const doc = await engine.ingestText(
+      agentId,
+      'Acme Support Policy',
+      'policy.txt',
+      'txt',
+      180,
+      'Acme offers a 45-day no-questions-asked refund on all orders. Priority support code is VOICE-2026-VIP. Hours are Monday to Friday 9 AM to 7 PM IST.'
+    );
+
+    try {
+      // Zero exact keyword overlap: "money back" -> matches "refund"
+      const refundMatch = engine.search(agentId, 'Can I get my money back?', 2, 0.15, false);
+      expect(refundMatch.length).toBeGreaterThan(0);
+      expect(refundMatch[0].title).toBe('Acme Support Policy');
+      expect(refundMatch[0].match_mode).toBe('hybrid_semantic');
+
+      // Zero exact keyword overlap: "When are you open?" -> matches "Hours ... Monday to Friday"
+      const hoursMatch = engine.search(agentId, 'When are you open?', 2, 0.15, false);
+      expect(hoursMatch.length).toBeGreaterThan(0);
+      expect(hoursMatch[0].title).toBe('Acme Support Policy');
+    } finally {
+      await engine.deleteDocument(doc.id);
+    }
+  });
+
+  test('fuses dense vector embeddings with lexical score when embeddings are present', async () => {
+    const engine = new RAGEngine();
+    const agentId = 'agent_vec_test_' + Date.now();
+    const doc = await engine.ingestText(
+      agentId,
+      'Warranty Guide',
+      'warranty.txt',
+      'txt',
+      100,
+      'Defective hardware receives an instant replacement within 48 hours.'
+    );
+
+    try {
+      const chunks = engine.getChunksForDoc(doc.id);
+      chunks[0].embedding = [0.9, 0.1, 0.0, 0.0];
+
+      // Query has no lexical overlap ("xylophone"), but strong dense vector alignment
+      const results = engine.search(agentId, 'xylophone', 2, 0.15, false, [0.95, 0.05, 0.0, 0.0]);
+      expect(results.length).toBe(1);
+      expect(results[0].match_mode).toBe('hybrid_vector');
+      expect(results[0].score).toBeGreaterThan(0.5);
+      expect(cosineSimilarity([1, 0], [1, 0])).toBeCloseTo(1, 5);
+    } finally {
+      await engine.deleteDocument(doc.id);
+    }
+  });
+});

@@ -11,6 +11,28 @@ import crypto from 'crypto';
 import config from '../config';
 import logger from '../utils/logger';
 import { PersistentStore, isMongoEnabled } from './database';
+import { generateEmbedding, cosineSimilarity } from './embeddings';
+
+const SEMANTIC_CONCEPTS: Array<{ tag: string; phrases: RegExp[]; terms: string[] }> = [
+  { tag: '__c_refund', phrases: [/\bmoney\s+back\b/i, /\bget\s+.*\bmoney\b/i, /\bpaisa\s+wapas\b/i], terms: ['refund', 'refunds', 'refunded', 'reimburse', 'reimbursement', 'return', 'returns', 'cashback', 'chargeback', 'wapas'] },
+  { tag: '__c_hours', phrases: [/\bwhen\s+are\s+you\s+open\b/i, /\bworking\s+hours\b/i, /\bopening\s+time\b/i, /\bopen\s+today\b/i], terms: ['hours', 'hour', 'open', 'opening', 'close', 'closing', 'timing', 'timings', 'schedule', 'monday', 'friday', 'saturday', 'sunday', 'ist', 'est', 'pst', 'samay'] },
+  { tag: '__c_pricing', phrases: [/\bhow\s+much\b/i, /\bmonthly\s+fee\b/i], terms: ['price', 'pricing', 'cost', 'costs', 'fee', 'fees', 'charge', 'charges', 'billing', 'plan', 'plans', 'subscription', 'rate', 'rates', 'discount', 'rupees', 'dollar'] },
+  { tag: '__c_cancel', phrases: [/\bstop\s+my\s+plan\b/i, /\bend\s+subscription\b/i], terms: ['cancel', 'cancellation', 'cancelled', 'canceled', 'terminate', 'unsubscribe', 'optout', 'revoke'] },
+  { tag: '__c_shipping', phrases: [/\bwhere\s+is\s+my\s+order\b/i, /\bshipping\s+time\b/i], terms: ['ship', 'shipping', 'shipment', 'deliver', 'delivery', 'delivered', 'track', 'tracking', 'courier', 'dispatch', 'package'] },
+  { tag: '__c_support', phrases: [/\bcontact\s+support\b/i, /\btalk\s+to\s+agent\b/i, /\bpriority\s+code\b/i], terms: ['support', 'helpdesk', 'contact', 'email', 'phone', 'helpline', 'ticket', 'escalation', 'priority', 'vip', 'code'] },
+  { tag: '__c_booking', phrases: [/\bbook\s+a\s+slot\b/i, /\bmake\s+an\s+appointment\b/i], terms: ['book', 'booking', 'appointment', 'appointments', 'reserve', 'reservation', 'slot', 'reschedule', 'calendar'] },
+  { tag: '__c_warranty', phrases: [/\barrived\s+broken\b/i, /\bnot\s+working\b/i], terms: ['warranty', 'damaged', 'damage', 'broken', 'defective', 'defect', 'replace', 'replacement', 'exchange', 'repair'] },
+];
+
+function stemToken(token: string): string {
+  if (token.length <= 4) return token;
+  if (token.endsWith('ies') && token.length > 5) return token.slice(0, -3) + 'y';
+  if (token.endsWith('ing') && token.length > 6) return token.slice(0, -3);
+  if (token.endsWith('ed') && token.length > 5) return token.slice(0, -2);
+  if (token.endsWith('es') && token.length > 5) return token.slice(0, -2);
+  if (token.endsWith('s') && !token.endsWith('ss') && token.length > 4) return token.slice(0, -1);
+  return token;
+}
 
 
 
@@ -22,6 +44,7 @@ export interface RetrievalResult {
   text: string;
   score: number; // 0.0 to 1.0 similarity score
   latency_ms: number;
+  match_mode?: 'hybrid_vector' | 'hybrid_semantic';
 }
 
 const DATA_DIR = dataPath('knowledge');
@@ -91,14 +114,31 @@ export class RAGEngine {
   }
 
   /**
-   * Tokenize text into normalized lowercase tokens removing punctuation and stopwords
+   * Tokenize text into normalized lowercase tokens, stems, and semantic concept tags
    */
   public tokenize(text: string): string[] {
-    return text
+    const base = text
       .normalize('NFKC').toLowerCase()
       .replace(/[^\p{L}\p{M}\p{N}_\-\s]/gu, ' ')
       .split(/\s+/)
       .filter((w) => w.length > 1 && !STOPWORDS.has(w));
+
+    const expanded: string[] = [];
+    const seenTerms = new Set(base);
+    for (const token of base) {
+      expanded.push(token);
+      const stemmed = stemToken(token);
+      if (stemmed !== token) {
+        expanded.push(stemmed);
+        seenTerms.add(stemmed);
+      }
+    }
+    for (const concept of SEMANTIC_CONCEPTS) {
+      if (concept.terms.some(t => seenTerms.has(t)) || concept.phrases.some(rx => rx.test(text))) {
+        expanded.push(concept.tag);
+      }
+    }
+    return expanded;
   }
 
   /**
@@ -265,11 +305,12 @@ export class RAGEngine {
     // Remove any previous chunks for this document id
     this.chunks = this.chunks.filter((c) => c.doc_id !== docId);
 
-    // Create chunks with precalculated term frequency vectors
+    // Create chunks with precalculated term frequency vectors (+ dense embeddings when configured)
     for (let i = 0; i < textChunks.length; i++) {
       const chunkText = textChunks[i];
       const tokens = this.tokenize(chunkText);
       const { tf, magnitude } = this.computeVector(tokens);
+      const embedding = await generateEmbedding(`${title}\n${chunkText}`);
 
       const chunk: DocumentChunk = {
         id: `chk_${docId}_${i}`,
@@ -284,6 +325,7 @@ export class RAGEngine {
         },
         term_frequencies: tf,
         magnitude,
+        ...(embedding ? { embedding } : {}),
       };
 
       this.chunks.push(chunk);
@@ -328,19 +370,39 @@ export class RAGEngine {
   }
 
   /**
+   * Hybrid Semantic + Dense Vector retrieval (<25ms lexical; fuses dense vector embeddings when available)
+   */
+  public async searchHybrid(
+    agentId: string,
+    query: string,
+    topK = 2,
+    minScore = 0.15,
+    includeGlobal = true,
+    signal?: AbortSignal
+  ): Promise<RetrievalResult[]> {
+    const candidates = this.chunks.filter(
+      (c) => c.agent_id === agentId || (includeGlobal && (c.agent_id === 'global' || agentId === 'all'))
+    );
+    const hasEmbeddings = candidates.some(c => Array.isArray(c.embedding) && c.embedding.length > 0);
+    const queryEmbedding = hasEmbeddings ? await generateEmbedding(query, signal) : null;
+    return this.search(agentId, query, topK, minScore, includeGlobal, queryEmbedding);
+  }
+
+  /**
    * Ultra-low-latency semantic retrieval (<25ms budget)
-   * Scores chunks based on cosine similarity + query term coverage + BM25 term weighting
+   * Scores chunks using BM25-weighted cosine similarity + semantic concept fusion + optional dense vector cosine
    */
   public search(
     agentId: string,
     query: string,
     topK = 2,
     minScore = 0.15,
-    includeGlobal = true
+    includeGlobal = true,
+    queryEmbedding?: number[] | null
   ): RetrievalResult[] {
     const start = Date.now();
     const queryTokens = this.tokenize(query);
-    if (queryTokens.length === 0) return [];
+    if (queryTokens.length === 0 && !queryEmbedding?.length) return [];
 
     const { tf: queryTf, magnitude: queryMag } = this.computeVector(queryTokens);
 
@@ -349,41 +411,59 @@ export class RAGEngine {
       (c) => c.agent_id === agentId || (includeGlobal && (c.agent_id === 'global' || agentId === 'all'))
     );
 
-    const scored: Array<{ chunk: DocumentChunk; score: number }> = [];
-
+    // Ensure all candidates have up-to-date stemmed + concept vectors
+    const docFreq: Record<string, number> = {};
     for (const chunk of candidates) {
-      // Refresh legacy English-only indexes once per loaded chunk, including Mongo records.
       if (!this.indexed.has(chunk)) {
-        const vector = this.computeVector(this.tokenize(chunk.text));
+        const vector = this.computeVector(this.tokenize(`${chunk.metadata?.title || ''} ${chunk.text}`));
         chunk.term_frequencies = vector.tf; chunk.magnitude = vector.magnitude;
         this.indexed.add(chunk);
       }
+      if (chunk.term_frequencies) {
+        for (const term of Object.keys(chunk.term_frequencies)) {
+          docFreq[term] = (docFreq[term] || 0) + 1;
+        }
+      }
+    }
+
+    const totalDocs = Math.max(1, candidates.length);
+    const queryTerms = Object.keys(queryTf);
+    const scored: Array<{ chunk: DocumentChunk; score: number; mode: 'hybrid_vector' | 'hybrid_semantic' }> = [];
+
+    for (const chunk of candidates) {
       if (!chunk.term_frequencies || !chunk.magnitude) continue;
 
-      // 1. Vector Cosine Similarity
       let dotProduct = 0;
-      let matchedTokens = 0;
+      let weightedMatches = 0;
+      let totalQueryWeight = 0;
 
-      for (const [token, qCount] of Object.entries(queryTf)) {
+      for (const token of queryTerms) {
+        const qCount = queryTf[token];
+        const isConcept = token.startsWith('__c_');
+        const idf = (Math.log(1 + (totalDocs - (docFreq[token] || 0) + 0.5) / ((docFreq[token] || 0) + 0.5)) + 0.5) * (isConcept ? 2.5 : 1);
+        totalQueryWeight += idf;
         const docCount = chunk.term_frequencies[token];
         if (docCount) {
-          dotProduct += qCount * docCount;
-          matchedTokens++;
+          dotProduct += qCount * docCount * (isConcept ? 2.5 : 1);
+          weightedMatches += idf;
         }
       }
 
-      if (dotProduct === 0) continue;
+      const cosineSim = dotProduct > 0 ? dotProduct / (queryMag * chunk.magnitude) : 0;
+      const coverageBoost = totalQueryWeight > 0 ? weightedMatches / totalQueryWeight : 0;
+      const lexicalScore = dotProduct > 0 ? Math.min(1.0, (cosineSim * 0.55) + (coverageBoost * 0.45)) : 0;
 
-      const cosineSim = dotProduct / (queryMag * chunk.magnitude);
+      let finalScore = lexicalScore;
+      let mode: 'hybrid_vector' | 'hybrid_semantic' = 'hybrid_semantic';
 
-      // 2. Query Term Coverage Boost (e.g. if 3 out of 3 key query terms match)
-      const coverageBoost = matchedTokens / Object.keys(queryTf).length;
+      if (queryEmbedding?.length && Array.isArray(chunk.embedding) && chunk.embedding.length === queryEmbedding.length) {
+        const vecSim = cosineSimilarity(queryEmbedding, chunk.embedding);
+        finalScore = Math.min(1.0, (vecSim * 0.6) + (lexicalScore * 0.4));
+        mode = 'hybrid_vector';
+      }
 
-      // 3. Combined calibrated score [0.0 - 1.0]
-      const score = Math.min(1.0, (cosineSim * 0.6) + (coverageBoost * 0.4));
-
-      if (score >= minScore) {
-        scored.push({ chunk, score });
+      if (finalScore >= minScore) {
+        scored.push({ chunk, score: finalScore, mode });
       }
     }
 
@@ -391,7 +471,7 @@ export class RAGEngine {
     scored.sort((a, b) => b.score - a.score);
 
     const latency = Date.now() - start;
-    const topResults = scored.slice(0, topK).map(({ chunk, score }) => ({
+    const topResults = scored.slice(0, topK).map(({ chunk, score, mode }) => ({
       chunk_id: chunk.id,
       doc_id: chunk.doc_id,
       title: chunk.metadata.title,
@@ -399,6 +479,7 @@ export class RAGEngine {
       text: chunk.text,
       score: Math.round(score * 1000) / 1000,
       latency_ms: latency,
+      match_mode: mode,
     }));
 
     return topResults;

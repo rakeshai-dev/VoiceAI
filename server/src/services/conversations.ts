@@ -82,7 +82,9 @@ export async function* conversationTurn(session: Conversation, text: string, abo
   const toolEvents: Array<{ name: string; status: 'completed' | 'error'; result: string; timestamp: number }> = [];
   try {
     const retrievalStart = performance.now();
-    const sources = ragEngine.search(session.agent.id, text, 2, 0.15, false);
+    const sources = typeof ragEngine.searchHybrid === 'function'
+      ? await ragEngine.searchHybrid(session.agent.id, text, 2, 0.15, false, abort.signal)
+      : ragEngine.search(session.agent.id, text, 2, 0.15, false);
     const retrievalMs = performance.now() - retrievalStart;
     const availableTools = [...(session.tools_enabled ? conversationTools(session.workspace_id, session.agent) : []), endCallTool];
     const ending = wantsToEndCall(text);
