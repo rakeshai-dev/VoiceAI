@@ -3,12 +3,19 @@ export interface SpeechChunk { text: string; turn_id: string; segment_index: num
 // Bound latency and memory without emitting unfinished words or splitting surrogate pairs.
 export class SentenceBuffer {
   private pending = '';
+  private emitted = 0;
   push(text: string, finish = false): string[] {
     this.pending += text;
     const result: string[] = [];
     while (this.pending) {
       const sentence = /[.!?।](?:["”']?)(?=\s)|\n/.exec(this.pending);
       let end = sentence ? sentence.index + sentence[0].length : 0;
+      // Fast first-clause flush: start speaking on the first natural pause (>=24 chars)
+      // so audio begins before the rest of a long first sentence finishes streaming.
+      if (!end && this.emitted === 0 && this.pending.length >= 24) {
+        const clause = /[,;:—–](?=\s)/.exec(this.pending.slice(24));
+        if (clause) end = 24 + clause.index + clause[0].length;
+      }
       if ((!end || end > 240) && this.pending.length > 240) {
         const space = this.pending.lastIndexOf(' ', 240);
         end = space > 80 ? space + 1 : 240;
@@ -17,7 +24,7 @@ export class SentenceBuffer {
       if (!end && finish) end = this.pending.length;
       if (!end) break;
       const value = this.pending.slice(0, end).trim(); this.pending = this.pending.slice(end);
-      if (value) result.push(value);
+      if (value) { this.emitted++; result.push(value); }
     }
     return result;
   }

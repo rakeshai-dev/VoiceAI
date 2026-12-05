@@ -108,6 +108,8 @@ export class CartesiaSynthesis {
      if (item.error) throw item.error;
      if (item.done) break;
      if (item.response) {
+      // Prefetch the next speech segment while streaming PCM audio for the current segment.
+      upcoming = loadNext();
       const reader = item.response.body?.getReader(); if (!reader) throw new Error('Streaming audio is unavailable.');
       const pcm = this.pcm ||= new PCMPlayback(this.context!, () => { if (generation === this.generation) speech.onstart?.(new Event('start') as SpeechSynthesisEvent); });
       this.onStream(pcm.stream);
@@ -121,7 +123,7 @@ export class CartesiaSynthesis {
        if (generation !== this.generation) return;
        decoder.finish();
       } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
-      upcoming = loadNext(); continue;
+      continue;
      }
      if (!item.blob) break;
      // Prepare only one next segment while the current audio plays.

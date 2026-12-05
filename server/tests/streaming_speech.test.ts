@@ -12,6 +12,16 @@ test('sentence assembly preserves split words and bounds long unpunctuated respo
   expect(parts.every(value => value.length <= 240)).toBe(true);
 });
 
+test('first speech chunk flushes early on a natural clause break for lower voice latency', () => {
+  const buffer = new SentenceBuffer();
+  expect(buffer.push('Absolutely, I can check that for you right now, ')).toEqual([
+    'Absolutely, I can check that for you right now,',
+  ]);
+  // Subsequent chunks wait for full sentence boundary rather than splitting on commas
+  expect(buffer.push('and once I confirm the details, I will update you.')).toEqual([]);
+  expect(buffer.push('', true)).toEqual(['and once I confirm the details, I will update you.']);
+});
+
 test('closing drains queued speech; cancellation drops queued speech and wakes a waiting player', async () => {
   const queue = new SpeechQueue(); const iterator = queue[Symbol.asyncIterator]();
   const waiting = iterator.next(); queue.cancel(); expect((await waiting).done).toBe(true);
