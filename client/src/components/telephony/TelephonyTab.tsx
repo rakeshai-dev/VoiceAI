@@ -50,6 +50,80 @@ export function TelephonyTab({ agents }: TelephonyTabProps) {
   const [copiedWebhook, setCopiedWebhook] = useState<boolean>(false);
   const [simulatingInbound, setSimulatingInbound] = useState<boolean>(false);
 
+  // LiveKit Cloud WebRTC & SIP state
+  const [livekitInfo, setLivekitInfo] = useState<{ configured: boolean; url: string; sip_uri_hint: string; reachable: boolean; inbound: any[]; outbound: any[]; error?: string } | null>(null);
+  const [lkTokenResult, setLkTokenResult] = useState<{ room_name: string; url: string; expires_in: number; token_preview: string } | null>(null);
+  const [lkBusy, setLkBusy] = useState<boolean>(false);
+  const [lkSipTrunkId, setLkSipTrunkId] = useState<string>('');
+  const [lkSipPhone, setLkSipPhone] = useState<string>('');
+  const [lkMessage, setLkMessage] = useState<string>('');
+
+  const fetchLiveKit = async () => {
+    try {
+      const res = await fetch('/api/livekit/status');
+      if (!res.ok) return;
+      const data = await res.json();
+      setLivekitInfo({
+        configured: !!data.livekit?.configured,
+        url: data.livekit?.url || '',
+        sip_uri_hint: data.livekit?.sip_uri_hint || '',
+        reachable: !!data.sip?.reachable,
+        inbound: data.sip?.inbound || [],
+        outbound: data.sip?.outbound || [],
+        error: data.sip?.error,
+      });
+      if (data.sip?.outbound?.[0]?.sip_trunk_id && !lkSipTrunkId) {
+        setLkSipTrunkId(data.sip.outbound[0].sip_trunk_id);
+      }
+    } catch {
+      // Ignore optional status error
+    }
+  };
+
+  const handleIssueLiveKitToken = async () => {
+    const targetAgent = agents.find(a => a.id === selectedAgentId)?.id || agents[0]?.id;
+    if (!targetAgent) { setLkMessage('Create or select an agent first.'); return; }
+    setLkBusy(true); setLkMessage('');
+    try {
+      const res = await fetch('/api/livekit/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agent_id: targetAgent }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || 'Could not issue LiveKit token.');
+      setLkTokenResult({ room_name: data.room_name, url: data.url, expires_in: data.expires_in, token_preview: String(data.token || '').slice(0, 28) + '…' });
+      setLkMessage(`Signed WebRTC room token ready for ${data.agent_name} (${data.room_name}).`);
+    } catch (err) {
+      setLkMessage(err instanceof Error ? err.message : 'Failed to issue LiveKit token.');
+    } finally {
+      setLkBusy(false);
+    }
+  };
+
+  const handleLiveKitSipCall = async () => {
+    const targetAgent = agents.find(a => a.id === selectedAgentId)?.id || agents[0]?.id;
+    if (!targetAgent || !lkSipTrunkId.trim() || !lkSipPhone.trim()) {
+      setLkMessage('Enter a LiveKit SIP Trunk ID and an E.164 phone number (e.g. +919876543210).');
+      return;
+    }
+    setLkBusy(true); setLkMessage('');
+    try {
+      const res = await fetch('/api/livekit/sip/call', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agent_id: targetAgent, sip_trunk_id: lkSipTrunkId.trim(), phone_number: lkSipPhone.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || 'LiveKit SIP call failed.');
+      setLkMessage(`Outbound SIP call dispatched! Room: ${data.call.room_name} · Call ID: ${data.call.sip_call_id || data.call.participant_id}`);
+    } catch (err) {
+      setLkMessage(err instanceof Error ? err.message : 'LiveKit SIP call failed.');
+    } finally {
+      setLkBusy(false);
+    }
+  };
+
   const fetchNumbers = async () => {
     try {
       setLoading(true);
@@ -71,6 +145,7 @@ export function TelephonyTab({ agents }: TelephonyTabProps) {
 
   useEffect(() => {
     fetchNumbers();
+    void fetchLiveKit();
   }, []);
 
   // Outbound call timer
@@ -270,6 +345,47 @@ export function TelephonyTab({ agents }: TelephonyTabProps) {
             <span>+ Add Number</span>
           </button>
         </div>
+      </div>
+
+      {/* LiveKit Cloud WebRTC & Carrier-Agnostic SIP Panel */}
+      <div className="analytics-kpi-card" style={{ display: 'block', marginBottom: '1.25rem', padding: '1.25rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.75rem' }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: '1rem' }}>LiveKit Cloud WebRTC &amp; SIP Bridge</h3>
+            <p style={{ margin: '0.2rem 0 0', fontSize: '0.84rem', color: '#6b7280' }}>
+              Carrier-agnostic real-time WebRTC rooms and SIP trunk calling (works with LiveKit Phone Numbers, Plivo, Vobiz, Edesy, Telnyx, or Twilio).
+            </p>
+          </div>
+          <span className={`latency-pill ${livekitInfo?.configured ? 'is-fast' : 'is-mid'}`}>
+            {livekitInfo?.configured ? (livekitInfo.reachable ? 'LiveKit Cloud Connected' : 'LiveKit Keys Configured') : 'LiveKit Not Configured'}
+          </span>
+        </div>
+
+        {livekitInfo?.configured && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ fontSize: '0.82rem', color: '#374151', display: 'flex', gap: '1.25rem', flexWrap: 'wrap' }}>
+              <span><strong>Server:</strong> <code>{livekitInfo.url}</code></span>
+              {livekitInfo.sip_uri_hint && <span><strong>SIP URI:</strong> <code>{livekitInfo.sip_uri_hint}</code></span>}
+              <span><strong>SIP Trunks:</strong> {livekitInfo.inbound.length} inbound · {livekitInfo.outbound.length} outbound</span>
+            </div>
+            <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center' }}>
+              <button className="btn btn-primary" disabled={lkBusy || !agents.length} onClick={() => void handleIssueLiveKitToken()}>
+                {lkBusy ? 'Working…' : 'Issue WebRTC Room Token'}
+              </button>
+              <input className="form-input" style={{ maxWidth: '210px' }} placeholder="Outbound SIP Trunk ID" value={lkSipTrunkId} onChange={e => setLkSipTrunkId(e.target.value)} />
+              <input className="form-input" style={{ maxWidth: '185px' }} placeholder="+919876543210" value={lkSipPhone} onChange={e => setLkSipPhone(e.target.value)} />
+              <button className="btn btn-secondary" disabled={lkBusy || !lkSipTrunkId.trim() || !lkSipPhone.trim()} onClick={() => void handleLiveKitSipCall()}>
+                Dial via LiveKit SIP
+              </button>
+            </div>
+            {lkTokenResult && (
+              <div style={{ fontSize: '0.8rem', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '0.6rem 0.8rem' }}>
+                <strong>Room:</strong> <code>{lkTokenResult.room_name}</code> · <strong>Token:</strong> <code>{lkTokenResult.token_preview}</code> · <strong>TTL:</strong> {lkTokenResult.expires_in}s
+              </div>
+            )}
+            {lkMessage && <p role="status" style={{ margin: 0, fontSize: '0.82rem', color: '#4338ca' }}>{lkMessage}</p>}
+          </div>
+        )}
       </div>
 
       {/* Top Telephony KPI Cards */}

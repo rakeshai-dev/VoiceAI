@@ -26,6 +26,7 @@ export function platformAccess(req: Request, res: Response, next: NextFunction) 
       if (route === '/voices' && req.method === 'GET') return res.json({ success: true, voices: voiceLibraryManager.getAllVoices().filter(voice => voice.provider !== 'custom_clone' && !voice.is_cloned) });
       if (route.startsWith('/agents')) return next();
       if (route.startsWith('/conversations')) return next();
+      if (route.startsWith('/livekit')) return next();
       if (route.startsWith('/knowledge') && route !== '/knowledge/seed') return next();
       if (route === '/playground/test' && req.method === 'POST') {
         const id = req.body.agent_id;
