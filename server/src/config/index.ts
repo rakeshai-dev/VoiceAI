@@ -49,6 +49,7 @@ interface Config {
     groq: string;
     gemini: string;
     openrouter: string;
+    sarvam: string;
   };
   
   // LiveKit
@@ -168,6 +169,7 @@ const config: Config = {
     groq: process.env.GROQ_API_KEY || '',
     gemini: process.env.GEMINI_API_KEY || '',
     openrouter: process.env.OPENROUTER_API_KEY || '',
+    sarvam: process.env.SARVAM_API_KEY || '',
   },
   
   livekit: {

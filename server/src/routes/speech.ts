@@ -33,10 +33,12 @@ router.post('/:id/speech-ticket', asyncHandler(async (req: Request, res: Respons
  tickets.set(ticket, { workspace, session: session.id, expires: Date.now() + 30000 });
  res.json({ ticket, expires_in: 30 });
 }));
+const SARVAM_LANG_MAP: Record<string, string> = { hi: 'hi-IN', ta: 'ta-IN', te: 'te-IN', kn: 'kn-IN', ml: 'ml-IN', mr: 'mr-IN', bn: 'bn-IN', gu: 'gu-IN', pa: 'pa-IN', od: 'od-IN', or: 'od-IN', en: 'en-IN' };
 export const speakHandler = asyncHandler(async (req: Request, res: Response) => {
  const workspace = workspaceId(req)!; const session = findConversation(workspace, req.params.id);
  if (!session) return res.status(404).json({ error: { message: 'Conversation not found.' } });
- if (process.env.VOICEAI_SPEECH_MODE !== 'cloud' || !config.apiKeys.cartesia) return res.status(503).json({ error: { message: 'Cartesia speech is not configured.' } });
+ const isSarvam = session.agent.voice_id.startsWith('sarvam:');
+ if (process.env.VOICEAI_SPEECH_MODE !== 'cloud' || (isSarvam ? !config.apiKeys.sarvam : !config.apiKeys.cartesia)) return res.status(503).json({ error: { message: isSarvam ? 'Sarvam Bulbul speech is not configured.' : 'Cartesia speech is not configured.' } });
  const streamed = req.body.turn_id !== undefined;
  const segment = req.body.segment_index;
  const authorized = streamed && session.speech && !session.speech.cancelled && session.speech.turn_id === req.body.turn_id && Number.isInteger(segment) && segment >= 0 ? session.speech.segments[segment] : undefined;
@@ -51,17 +53,29 @@ export const speakHandler = asyncHandler(async (req: Request, res: Response) => 
  const abort = new AbortController(); const cancel = () => { if (!res.writableEnded) abort.abort(); }; res.on('close', cancel);
  const deadline = setTimeout(() => abort.abort(), 20000);
  try {
-  const pcm = req.body.audio_format === 'pcm';
-  const result = await axios.post('https://api.cartesia.ai/tts/bytes', { model_id: process.env.CARTESIA_MODEL || 'sonic-3.6', transcript: spokenText, voice: session.agent.voice_id, language: session.agent.default_language || 'en', output_format: { container: pcm ? 'raw' : 'wav', encoding: 'pcm_s16le', sample_rate: 24000 } }, { headers: { Authorization: 'Bearer ' + config.apiKeys.cartesia, 'Cartesia-Version': '2026-08-14' }, responseType: 'stream', timeout: 20000, signal: abort.signal });
-  res.set({ 'Content-Type': pcm ? 'audio/pcm;rate=24000;encoding=s16le' : 'audio/wav', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
-  let bytes = 0;
-  const bounded = new Transform({ transform(chunk, _encoding, callback) {
-   bytes += chunk.length;
-   if (bytes > 4000000 || (streamed && (session.speech?.cancelled || session.speech?.turn_id !== req.body.turn_id))) callback(new Error('Speech stream stopped'));
-   else callback(null, chunk);
-  } });
-  await pipeline(result.data, bounded, res, { signal: abort.signal });
- } catch { if (!res.destroyed) { if (res.headersSent) res.destroy(); else res.status(502).json({ error: { message: 'Cartesia could not generate this voice. Check the selected Cartesia voice, credits and connection.' } }); } }
+  if (isSarvam) {
+   const speaker = session.agent.voice_id.slice(7) || 'ritu';
+   const rawLang = (session.agent.default_language || 'en-IN').toLowerCase();
+   const targetLang = rawLang.includes('-') ? session.agent.default_language! : (SARVAM_LANG_MAP[rawLang] || 'en-IN');
+   const result = await axios.post('https://api.sarvam.ai/text-to-speech', { text: spokenText, target_language_code: targetLang, speaker, model: process.env.SARVAM_TTS_MODEL || 'bulbul:v3', speech_sample_rate: 24000, output_audio_codec: 'wav' }, { headers: { 'api-subscription-key': config.apiKeys.sarvam, 'Content-Type': 'application/json' }, timeout: 20000, signal: abort.signal });
+   const audioB64 = result.data?.audios?.[0];
+   if (!audioB64 || typeof audioB64 !== 'string') throw new Error('Empty Sarvam audio');
+   const audioBuf = Buffer.from(audioB64, 'base64');
+   if (audioBuf.length > 4000000 || (streamed && (session.speech?.cancelled || session.speech?.turn_id !== req.body.turn_id))) throw new Error('Speech stream stopped');
+   res.set({ 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' }).send(audioBuf);
+  } else {
+   const pcm = req.body.audio_format === 'pcm';
+   const result = await axios.post('https://api.cartesia.ai/tts/bytes', { model_id: process.env.CARTESIA_MODEL || 'sonic-3.6', transcript: spokenText, voice: session.agent.voice_id, language: session.agent.default_language || 'en', output_format: { container: pcm ? 'raw' : 'wav', encoding: 'pcm_s16le', sample_rate: 24000 } }, { headers: { Authorization: 'Bearer ' + config.apiKeys.cartesia, 'Cartesia-Version': '2026-08-14' }, responseType: 'stream', timeout: 20000, signal: abort.signal });
+   res.set({ 'Content-Type': pcm ? 'audio/pcm;rate=24000;encoding=s16le' : 'audio/wav', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
+   let bytes = 0;
+   const bounded = new Transform({ transform(chunk, _encoding, callback) {
+    bytes += chunk.length;
+    if (bytes > 4000000 || (streamed && (session.speech?.cancelled || session.speech?.turn_id !== req.body.turn_id))) callback(new Error('Speech stream stopped'));
+    else callback(null, chunk);
+   } });
+   await pipeline(result.data, bounded, res, { signal: abort.signal });
+  }
+ } catch { if (!res.destroyed) { if (res.headersSent) res.destroy(); else res.status(502).json({ error: { message: isSarvam ? 'Sarvam Bulbul could not generate this voice. Check SARVAM_API_KEY, model, and credits.' : 'Cartesia could not generate this voice. Check the selected Cartesia voice, credits and connection.' } }); } }
  finally { clearTimeout(deadline); limits.speaking = false; res.off('close', cancel); }
 });
 router.post('/:id/speak', speakHandler);
@@ -80,7 +94,9 @@ export function handleSpeechUpgrade(req: IncomingMessage, socket: any, head: Buf
  sockets.handleUpgrade(req, socket, head, client => {
   accepted = true;
   const session = findConversation(record.workspace, record.session)!;
-  const params = new URLSearchParams({ model: process.env.DEEPGRAM_MODEL || 'nova-3', language: session.agent.default_language || 'en', interim_results: 'true', smart_format: 'true', endpointing: '300' });
+  const dgLangRaw = (session.agent.default_language || 'en').trim();
+  const dgLang = dgLangRaw.toLowerCase() === 'en-in' ? 'en-IN' : dgLangRaw.toLowerCase() === 'hi-in' ? 'hi' : dgLangRaw.endsWith('-IN') ? 'multi' : dgLangRaw;
+  const params = new URLSearchParams({ model: process.env.DEEPGRAM_MODEL || 'nova-3', language: dgLang, interim_results: 'true', smart_format: 'true', endpointing: '300' });
   const upstream = new WebSocket('wss://api.deepgram.com/v1/listen?' + params, { headers: { Authorization: 'Token ' + config.apiKeys.deepgram }, handshakeTimeout: 10000, maxPayload: 1000000 });
   let bytes = 0; let closed = false;
   const send = (data: object) => { if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(data)); };

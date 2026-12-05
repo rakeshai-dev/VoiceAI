@@ -4,7 +4,7 @@ import { MongoRecordModel, recordId } from './base';
 export const voiceSchema = z.object({
   id: recordId,
   name: z.string().min(1),
-  provider: z.enum(['cartesia', 'elevenlabs', 'openai', 'custom_clone']),
+  provider: z.enum(['cartesia', 'sarvam', 'elevenlabs', 'openai', 'custom_clone']),
   gender: z.enum(['Female', 'Male', 'Neutral']),
   accent: z.string(),
   tone: z.string(),
