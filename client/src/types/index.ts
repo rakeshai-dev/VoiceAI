@@ -151,6 +151,7 @@ export interface PhoneNumberRecord {
 export interface KnowledgeDocument {
   id: string;
   agent_id: string;
+  linked_agent_ids?: string[];
   title: string;
   filename: string;
   file_type: 'pdf' | 'md' | 'txt' | 'json' | 'csv';

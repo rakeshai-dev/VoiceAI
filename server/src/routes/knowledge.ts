@@ -12,15 +12,21 @@ import { ownsAgent } from './agents';
 import { workspaceId } from '../middleware/workspace';
 
 const router = Router();
+const wsOwner = (req: Request) => `ws_${workspaceId(req)}`;
+const ownsDoc = (req: Request, docAgentId: string) => {
+  if (!workspaceId(req)) return true;
+  return docAgentId === wsOwner(req) || ownsAgent(req, docAgentId);
+};
 router.use((req, res, next) => {
   if (!workspaceId(req)) return next();
   const selected = req.query.agent_id || req.body.agent_id;
-  if (selected && (typeof selected !== 'string' || !ownsAgent(req, selected))) return res.status(404).json({ success: false, error: { message: 'Agent not found' } });
-  if (req.method === 'POST' && req.path !== '/documents/upload' && (typeof selected !== 'string' || !ownsAgent(req, selected))) return res.status(400).json({ success: false, error: { message: 'Select one of your agents first' } });
+  if (selected && selected !== 'workspace' && (typeof selected !== 'string' || !ownsAgent(req, selected))) {
+    return res.status(404).json({ success: false, error: { message: 'Agent not found' } });
+  }
   next();
 });
 router.param('docId', (req, res, next, id) => {
-  if (workspaceId(req) && !ragEngine.listDocuments().some(doc => doc.id === id && ownsAgent(req, doc.agent_id))) return res.status(404).json({ success: false, error: { message: 'Document not found' } });
+  if (workspaceId(req) && !ragEngine.listDocuments().some(doc => doc.id === id && ownsDoc(req, doc.agent_id))) return res.status(404).json({ success: false, error: { message: 'Document not found' } });
   next();
 });
 
@@ -62,12 +68,32 @@ router.get(
   '/documents',
   asyncHandler(async (req: Request, res: Response) => {
     const agentId = (req.query.agent_id as string) || 'all';
-    const docs = ragEngine.listDocuments(agentId).filter(doc => !workspaceId(req) || ownsAgent(req, doc.agent_id));
+    const docs = ragEngine.listDocuments(agentId).filter(doc => ownsDoc(req, doc.agent_id));
     res.json({
       success: true,
       count: docs.length,
       documents: docs,
     });
+  })
+);
+
+/**
+ * PUT /api/knowledge/documents/:docId/agents
+ * Link or unlink a workspace document across multiple workspace-owned agents
+ */
+router.put(
+  '/documents/:docId/agents',
+  asyncHandler(async (req: Request, res: Response) => {
+    const rawIds = req.body?.agent_ids;
+    if (!Array.isArray(rawIds) || rawIds.some(id => typeof id !== 'string' || !id.trim())) {
+      return res.status(400).json({ success: false, error: { message: 'agent_ids must be an array of agent IDs.' } });
+    }
+    if (workspaceId(req) && rawIds.some(id => !ownsAgent(req, id))) {
+      return res.status(404).json({ success: false, error: { message: 'One or more selected agents were not found in this workspace.' } });
+    }
+    const updated = await ragEngine.linkDocumentAgents(req.params.docId, rawIds);
+    if (!updated) return res.status(404).json({ success: false, error: { message: 'Document not found' } });
+    res.json({ success: true, document: updated });
   })
 );
 
@@ -104,20 +130,34 @@ router.post(
       });
     }
 
-    if (workspaceId(req) && (typeof req.body.agent_id !== 'string' || !ownsAgent(req, req.body.agent_id))) {
+    const requestedAgent = typeof req.body.agent_id === 'string' && req.body.agent_id && req.body.agent_id !== 'workspace' ? req.body.agent_id : '';
+    if (workspaceId(req) && requestedAgent && !ownsAgent(req, requestedAgent)) {
       fs.unlinkSync(req.file.path);
       return res.status(404).json({ success: false, error: { message: 'Agent not found' } });
     }
-    const agentId = req.body.agent_id || 'global';
+    const rawLinked = req.body.linked_agent_ids;
+    const parsedLinked: string[] = Array.isArray(rawLinked)
+      ? rawLinked
+      : typeof rawLinked === 'string' && rawLinked.trim()
+      ? rawLinked.split(',').map((s: string) => s.trim()).filter(Boolean)
+      : [];
+    if (workspaceId(req) && parsedLinked.some(id => !ownsAgent(req, id))) {
+      fs.unlinkSync(req.file.path);
+      return res.status(404).json({ success: false, error: { message: 'One or more selected agents were not found' } });
+    }
+    const agentId = requestedAgent || (workspaceId(req) ? wsOwner(req) : 'global');
     const customTitle = req.body.title || req.file.originalname;
 
     try {
-      const doc = await ragEngine.ingestFile(
+      let doc = await ragEngine.ingestFile(
         agentId,
         req.file.path,
         req.file.originalname,
         customTitle
       );
+      if (parsedLinked.length > 0) {
+        doc = (await ragEngine.linkDocumentAgents(doc.id, parsedLinked)) || doc;
+      }
 
       // Clean up uploaded temp file
       try {
@@ -151,7 +191,7 @@ router.post(
 router.post(
   '/documents/text',
   asyncHandler(async (req: Request, res: Response) => {
-    const { agent_id, title, filename, content, file_type } = req.body;
+    const { agent_id, linked_agent_ids, title, filename, content, file_type } = req.body;
 
     if (!title || !content) {
       return res.status(400).json({
@@ -160,18 +200,32 @@ router.post(
       });
     }
 
+    const parsedLinked: string[] = Array.isArray(linked_agent_ids)
+      ? linked_agent_ids.filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0)
+      : [];
+    if (workspaceId(req) && parsedLinked.some(id => !ownsAgent(req, id))) {
+      return res.status(404).json({ success: false, error: { message: 'One or more selected agents were not found' } });
+    }
+
+    const resolvedAgent = agent_id && agent_id !== 'workspace'
+      ? agent_id
+      : (workspaceId(req) ? wsOwner(req) : 'global');
+
     const type = file_type || 'md';
     const fname = filename || `${title.toLowerCase().replace(/\s+/g, '_')}.${type}`;
     const size = Buffer.byteLength(content, 'utf-8');
 
-    const doc = await ragEngine.ingestText(
-      agent_id || 'global',
+    let doc = await ragEngine.ingestText(
+      resolvedAgent,
       title,
       fname,
       type,
       size,
       content
     );
+    if (parsedLinked.length > 0) {
+      doc = (await ragEngine.linkDocumentAgents(doc.id, parsedLinked)) || doc;
+    }
 
     res.status(201).json({
       success: true,

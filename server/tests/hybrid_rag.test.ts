@@ -56,4 +56,37 @@ describe('Hybrid Semantic Vector RAG', () => {
       await engine.deleteDocument(doc.id);
     }
   });
+
+  test('shares one uploaded document across multiple linked agents without duplicating chunks', async () => {
+    const engine = new RAGEngine();
+    const agentA = 'agent_shared_a_' + Date.now();
+    const agentB = 'agent_shared_b_' + Date.now();
+    const agentC = 'agent_unlinked_c_' + Date.now();
+    const doc = await engine.ingestText(
+      agentA,
+      'Shared Company FAQ',
+      'faq.txt',
+      'txt',
+      120,
+      'Enterprise support is available Monday to Friday 9 AM to 7 PM IST with a 45-day refund.'
+    );
+
+    try {
+      // Before linking: only Agent A matches
+      expect(engine.search(agentA, 'money back', 2, 0.15, false).length).toBe(1);
+      expect(engine.search(agentB, 'money back', 2, 0.15, false).length).toBe(0);
+
+      // Link Agent B to the same document
+      const linked = await engine.linkDocumentAgents(doc.id, [agentA, agentB]);
+      expect(linked?.linked_agent_ids).toEqual([agentB]);
+      expect(engine.getChunksForDoc(doc.id).length).toBe(1);
+
+      // Now Agent A and Agent B both retrieve it; unlinked Agent C still cannot
+      expect(engine.search(agentA, 'money back', 2, 0.15, false)[0].title).toBe('Shared Company FAQ');
+      expect(engine.search(agentB, 'money back', 2, 0.15, false)[0].title).toBe('Shared Company FAQ');
+      expect(engine.search(agentC, 'money back', 2, 0.15, false).length).toBe(0);
+    } finally {
+      await engine.deleteDocument(doc.id);
+    }
+  });
 });

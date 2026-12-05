@@ -12,6 +12,7 @@ export const knowledgeDocumentSchema = z.object({
   chunk_count: count,
   status: z.enum(['indexed', 'indexing', 'error']),
   error: z.string().optional(),
+  linked_agent_ids: z.array(z.string().min(1)).optional(),
 }).passthrough();
 
 export type DocumentRecord = z.infer<typeof knowledgeDocumentSchema>;

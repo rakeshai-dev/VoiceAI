@@ -352,14 +352,27 @@ export class RAGEngine {
   }
 
   /**
-   * List all documents (optional filter by agent)
+   * Link a single knowledge document to multiple agents (many-to-many without duplicating chunks)
+   */
+  public async linkDocumentAgents(docId: string, linkedAgentIds: string[]): Promise<DocumentRecord | null> {
+    const doc = this.documents.get(docId);
+    if (!doc) return null;
+    const unique = Array.from(new Set(linkedAgentIds.filter(id => typeof id === 'string' && id.trim().length > 0 && id !== doc.agent_id)));
+    const updated: DocumentRecord = { ...doc, linked_agent_ids: unique };
+    this.documents.set(docId, updated);
+    await this.saveToDisk();
+    return updated;
+  }
+
+  /**
+   * List all documents (optional filter by agent, including shared linked_agent_ids)
    */
   public listDocuments(agentId?: string): DocumentRecord[] {
     const all = Array.from(this.documents.values());
     if (!agentId || agentId === 'all') {
       return all;
     }
-    return all.filter((d) => d.agent_id === agentId || d.agent_id === 'global');
+    return all.filter((d) => d.agent_id === agentId || d.linked_agent_ids?.includes(agentId) || d.agent_id === 'global');
   }
 
   /**
@@ -381,7 +394,7 @@ export class RAGEngine {
     signal?: AbortSignal
   ): Promise<RetrievalResult[]> {
     const candidates = this.chunks.filter(
-      (c) => c.agent_id === agentId || (includeGlobal && (c.agent_id === 'global' || agentId === 'all'))
+      (c) => c.agent_id === agentId || this.documents.get(c.doc_id)?.linked_agent_ids?.includes(agentId) || (includeGlobal && (c.agent_id === 'global' || agentId === 'all'))
     );
     const hasEmbeddings = candidates.some(c => Array.isArray(c.embedding) && c.embedding.length > 0);
     const queryEmbedding = hasEmbeddings ? await generateEmbedding(query, signal) : null;
@@ -408,7 +421,7 @@ export class RAGEngine {
 
     // Filter candidate chunks by agent or global
     const candidates = this.chunks.filter(
-      (c) => c.agent_id === agentId || (includeGlobal && (c.agent_id === 'global' || agentId === 'all'))
+      (c) => c.agent_id === agentId || this.documents.get(c.doc_id)?.linked_agent_ids?.includes(agentId) || (includeGlobal && (c.agent_id === 'global' || agentId === 'all'))
     );
 
     // Ensure all candidates have up-to-date stemmed + concept vectors
