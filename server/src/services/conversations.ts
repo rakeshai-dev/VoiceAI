@@ -11,13 +11,14 @@ import logger from '../utils/logger';
 import { SentenceBuffer } from '../../../shared/streamingSpeech';
 import { wantsToEndCall, endCallTool } from '../../../shared/endCall';
 import { voiceRequestProfile } from './voice_profile';
+import { cartesiaWsPool } from './cartesia_ws';
 
 export const runtimeMode = () => process.env.VOICEAI_RUNTIME_MODE === 'live' ? 'live' : 'demo';
 interface Conversation {
   id: string; workspace_id: string; agent: AgentRecord; expires_at: number;
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
   active?: AbortController; turns: number; attempts: number;
-  speech?: { turn_id: string; segments: string[]; cancelled: boolean };
+  speech?: { turn_id: string; segments: string[]; cancelled: boolean; tts_first_byte_ms?: number; tts_provider?: 'cartesia' | 'sarvam' };
   mode: 'demo' | 'live'; tools_enabled: boolean; archive?: ConversationRecord;
 }
 const sessions = new Map<string, Conversation>();
@@ -32,6 +33,9 @@ export function createConversation(workspace: string, agent: AgentRecord, option
   sessions.set(session.id, session);
   const hasTtsKey = agent.voice_id.startsWith('sarvam:') ? !!config.apiKeys.sarvam : !!config.apiKeys.cartesia;
   const cloudSpeech = options?.saveHistory && !options.browserSpeech && process.env.VOICEAI_SPEECH_MODE === 'cloud' && hasTtsKey && (options.deployment_id || config.apiKeys.deepgram);
+  if (cloudSpeech && !agent.voice_id.startsWith('sarvam:') && process.env.VOICEAI_CARTESIA_WS !== 'false' && process.env.NODE_ENV !== 'test') {
+    cartesiaWsPool.warm(config.apiKeys.cartesia);
+  }
   return { session_id: session.id, agent_id: agent.id, greeting: agent.greeting, runtime_mode: session.mode, transport: 'text-stream', speech_output: cloudSpeech ? 'cloud' : 'browser', recording_enabled: !!cloudSpeech && cloudinaryReady(), tools_enabled: session.tools_enabled && conversationTools(workspace, agent).length > 0 };
 }
 export async function persistConversationStart(workspace: string, id: string) { const session = findConversation(workspace, id); if (session?.archive) await saveConversationRecord(session.archive); }
@@ -67,7 +71,7 @@ export async function* conversationTurn(session: Conversation, text: string, abo
   let modelStart: number | null = null; let firstSpeech: number | null = null;
   const mode = session.mode;
   const turnId = crypto.randomUUID();
-  const speech = { turn_id: turnId, segments: [] as string[], cancelled: false }; session.speech = speech;
+  const speech: NonNullable<Conversation['speech']> = { turn_id: turnId, segments: [] as string[], cancelled: false }; session.speech = speech;
   const sentences = new SentenceBuffer();
   const speechEvents = (delta: string, finish = false) => sentences.push(delta, finish).map(value => {
     firstSpeech ??= performance.now() - start;
@@ -148,7 +152,7 @@ export async function* conversationTurn(session: Conversation, text: string, abo
     for (const event of speechEvents('', true)) yield event;
     if (session.archive) {
       const totalMs = performance.now() - start;
-      const archive: ConversationRecord = { ...session.archive, updated_at: Date.now(), processing_ms: totalMs, turn_outcomes: [...(session.archive.turn_outcomes || []), { id: turnId, input: text, output, status: 'completed', timestamp: Date.now(), timing: { retrieval_ms: retrievalMs, model_first_text_ms: firstToken === null || modelStart === null ? null : firstToken - modelStart, first_speech_segment_ms: firstSpeech, total_ms: totalMs }, tool_events: toolEvents }], tool_events: [...(session.archive.tool_events || []), ...toolEvents], sources: sources.map(source => ({ doc_id: source.doc_id, title: source.title })), messages: [...session.archive.messages, { role: 'user', text, timestamp: Date.now() }, { role: 'assistant', text: output, timestamp: Date.now() }] };
+      const archive: ConversationRecord = { ...session.archive, updated_at: Date.now(), processing_ms: totalMs, turn_outcomes: [...(session.archive.turn_outcomes || []), { id: turnId, input: text, output, status: 'completed', timestamp: Date.now(), timing: { retrieval_ms: retrievalMs, model_first_text_ms: firstToken === null || modelStart === null ? null : firstToken - modelStart, first_speech_segment_ms: firstSpeech, total_ms: totalMs, ...(speech.tts_first_byte_ms !== undefined ? { tts_first_byte_ms: speech.tts_first_byte_ms, tts_provider: speech.tts_provider } : {}) }, tool_events: toolEvents }], tool_events: [...(session.archive.tool_events || []), ...toolEvents], sources: sources.map(source => ({ doc_id: source.doc_id, title: source.title })), messages: [...session.archive.messages, { role: 'user', text, timestamp: Date.now() }, { role: 'assistant', text: output, timestamp: Date.now() }] };
       try { await saveConversationRecord(archive); session.archive = archive; } catch { logger.error('Could not save conversation record', { session_id: session.id }); throw new Error('HISTORY_SAVE_FAILED'); }
     }
     session.history = [...session.history, { role: 'user' as const, content: text }, { role: 'assistant' as const, content: output }].slice(-20);

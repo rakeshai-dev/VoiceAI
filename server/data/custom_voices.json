@@ -1,5 +1,17 @@
 [
   {
+    "id": "clone_mx9we0q3_d7ih",
+    "name": "Alexander (Executive Assistant)",
+    "provider": "custom_clone",
+    "gender": "Male",
+    "accent": "American (Midwest)",
+    "tone": "Warm, reassuring, and confident",
+    "description": "Cloned for high-touch VIP client support",
+    "sample_text": "Hello, this is a live voice preview for Alexander (Executive Assistant). My speech synthesis parameters are calibrated.",
+    "is_cloned": true,
+    "created_at": "2026-12-05T04:13:44.619Z"
+  },
+  {
     "id": "clone_mx9vtbx6_7xdm",
     "name": "Alexander (Executive Assistant)",
     "provider": "custom_clone",

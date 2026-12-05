@@ -19,7 +19,13 @@ export function saveConversationRecord(record: ConversationRecord) {
   const snapshot = structuredClone(record);
   const result = pending.then(async () => {
     const previous = records;
-    records = [...records.filter(value => value.id !== snapshot.id), schema.parse({ ...snapshot, voice_timings: records.find(value => value.id === snapshot.id)?.voice_timings || snapshot.voice_timings })];
+    const existing = records.find(value => value.id === snapshot.id);
+    const mergedOutcomes = snapshot.turn_outcomes?.map(turn => {
+      const prevTiming = existing?.turn_outcomes?.find(prev => prev.id === turn.id)?.timing;
+      if (!turn.timing || turn.timing.tts_first_byte_ms !== undefined || prevTiming?.tts_first_byte_ms === undefined) return turn;
+      return { ...turn, timing: { ...turn.timing, tts_first_byte_ms: prevTiming.tts_first_byte_ms, tts_provider: prevTiming.tts_provider } };
+    });
+    records = [...records.filter(value => value.id !== snapshot.id), schema.parse({ ...snapshot, ...(mergedOutcomes ? { turn_outcomes: mergedOutcomes } : {}), voice_timings: existing?.voice_timings || snapshot.voice_timings })];
     try { await store.save(); } catch (error) { records = previous; throw error; }
   });
   pending = result.catch(() => undefined); return result;

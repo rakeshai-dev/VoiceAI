@@ -9,6 +9,7 @@ import { pipeline } from 'stream/promises';
 import config from '../config';
 import { findConversation } from '../services/conversations';
 import { saveTurnTtsTiming } from '../services/conversation_history';
+import { cartesiaWsPool } from '../services/cartesia_ws';
 import { performance } from 'perf_hooks';
 import { requireWorkspace, sameOrigin, workspaceId } from '../middleware/workspace';
 import { accountForToken } from '../services/accounts';
@@ -60,7 +61,13 @@ export const speakHandler = asyncHandler(async (req: Request, res: Response) => 
   const recordTts = () => {
    if (recordedTts || !streamed || segment !== 0) return;
    recordedTts = true;
-   void saveTurnTtsTiming(workspace, session.id, req.body.turn_id, performance.now() - ttsStart, isSarvam ? 'sarvam' : 'cartesia').catch(() => {});
+   const ttsMs = performance.now() - ttsStart;
+   const provider: 'cartesia' | 'sarvam' = isSarvam ? 'sarvam' : 'cartesia';
+   if (session.speech && session.speech.turn_id === req.body.turn_id && session.speech.tts_first_byte_ms === undefined) {
+    session.speech.tts_first_byte_ms = ttsMs;
+    session.speech.tts_provider = provider;
+   }
+   void saveTurnTtsTiming(workspace, session.id, req.body.turn_id, ttsMs, provider).catch(() => {});
   };
   if (isSarvam) {
    const speaker = session.agent.voice_id.slice(7) || 'ritu';
@@ -75,16 +82,51 @@ export const speakHandler = asyncHandler(async (req: Request, res: Response) => 
    res.set({ 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' }).send(audioBuf);
   } else {
    const pcm = req.body.audio_format === 'pcm';
-   const result = await axios.post('https://api.cartesia.ai/tts/bytes', { model_id: process.env.CARTESIA_MODEL || 'sonic-3.6', transcript: spokenText, voice: session.agent.voice_id, language: session.agent.default_language || 'en', output_format: { container: pcm ? 'raw' : 'wav', encoding: 'pcm_s16le', sample_rate: 24000 } }, { headers: { Authorization: 'Bearer ' + config.apiKeys.cartesia, 'Cartesia-Version': '2026-08-14' }, responseType: 'stream', timeout: 20000, signal: abort.signal });
-   res.set({ 'Content-Type': pcm ? 'audio/pcm;rate=24000;encoding=s16le' : 'audio/wav', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
-   let bytes = 0;
-   const bounded = new Transform({ transform(chunk, _encoding, callback) {
-    if (bytes === 0) recordTts();
-    bytes += chunk.length;
-    if (bytes > 4000000 || (streamed && (session.speech?.cancelled || session.speech?.turn_id !== req.body.turn_id))) callback(new Error('Speech stream stopped'));
-    else callback(null, chunk);
-   } });
-   await pipeline(result.data, bounded, res, { signal: abort.signal });
+   const useWs = pcm && process.env.VOICEAI_CARTESIA_WS !== 'false' && process.env.NODE_ENV !== 'test';
+   let handledByWs = false;
+   if (useWs) {
+    let wsBytes = 0;
+    try {
+     await cartesiaWsPool.streamPcm({
+      apiKey: config.apiKeys.cartesia,
+      modelId: process.env.CARTESIA_MODEL || 'sonic-3.6',
+      voiceId: session.agent.voice_id,
+      language: session.agent.default_language || 'en',
+      transcript: spokenText,
+      signal: abort.signal,
+      onChunk: (chunk: Buffer) => {
+       if (wsBytes === 0) {
+        recordTts();
+        res.set({ 'Content-Type': 'audio/pcm;rate=24000;encoding=s16le', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', 'X-VoiceAI-TTS-Transport': 'ws' });
+       }
+       wsBytes += chunk.length;
+       if (wsBytes > 4000000 || (streamed && (session.speech?.cancelled || session.speech?.turn_id !== req.body.turn_id))) {
+        abort.abort();
+        return;
+       }
+       if (!res.destroyed && !res.writableEnded) res.write(chunk);
+      },
+     });
+     if (wsBytes > 0) {
+      handledByWs = true;
+      if (!res.destroyed && !res.writableEnded) res.end();
+     }
+    } catch {
+     if (res.headersSent) throw new Error('Speech stream stopped');
+    }
+   }
+   if (!handledByWs) {
+    const result = await axios.post('https://api.cartesia.ai/tts/bytes', { model_id: process.env.CARTESIA_MODEL || 'sonic-3.6', transcript: spokenText, voice: session.agent.voice_id, language: session.agent.default_language || 'en', output_format: { container: pcm ? 'raw' : 'wav', encoding: 'pcm_s16le', sample_rate: 24000 } }, { headers: { Authorization: 'Bearer ' + config.apiKeys.cartesia, 'Cartesia-Version': '2026-08-14' }, responseType: 'stream', timeout: 20000, signal: abort.signal });
+    res.set({ 'Content-Type': pcm ? 'audio/pcm;rate=24000;encoding=s16le' : 'audio/wav', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', 'X-VoiceAI-TTS-Transport': 'http' });
+    let bytes = 0;
+    const bounded = new Transform({ transform(chunk, _encoding, callback) {
+     if (bytes === 0) recordTts();
+     bytes += chunk.length;
+     if (bytes > 4000000 || (streamed && (session.speech?.cancelled || session.speech?.turn_id !== req.body.turn_id))) callback(new Error('Speech stream stopped'));
+     else callback(null, chunk);
+    } });
+    await pipeline(result.data, bounded, res, { signal: abort.signal });
+   }
   }
  } catch { if (!res.destroyed) { if (res.headersSent) res.destroy(); else res.status(502).json({ error: { message: isSarvam ? 'Sarvam Bulbul could not generate this voice. Check SARVAM_API_KEY, model, and credits.' : 'Cartesia could not generate this voice. Check the selected Cartesia voice, credits and connection.' } }); } }
  finally { clearTimeout(deadline); limits.speaking = false; res.off('close', cancel); }
