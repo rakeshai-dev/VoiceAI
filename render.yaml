@@ -21,9 +21,13 @@ services:
         value: "false"
       - key: VOICEAI_LEGACY_DEMO
         value: "false"
+      - key: VOICEAI_SERVE_CLIENT
+        value: "true"
       - key: CORS_ORIGIN
         sync: false
       - key: JWT_SECRET
+        generateValue: true
+      - key: ENCRYPTION_KEY
         generateValue: true
       - key: MONGODB_URI
         sync: false
@@ -51,9 +55,14 @@ services:
         sync: false
       - key: LIVEKIT_API_SECRET
         sync: false
+      - key: LIVEKIT_WORKER_ENABLED
+        value: "true"
       - key: CLOUDINARY_CLOUD_NAME
         sync: false
       - key: CLOUDINARY_API_KEY
         sync: false
       - key: CLOUDINARY_API_SECRET
         sync: false
+
+# Note: LIVEKIT_WORKER_ENABLED="true" automatically co-hosts livekit-worker inside this same
+# Free Render Web Service ($0/mo, no credit card needed) when LIVEKIT_* env vars are set.

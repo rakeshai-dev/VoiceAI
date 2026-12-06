@@ -26,6 +26,14 @@ COPY client ./
 COPY shared /app/shared
 RUN npm run build
 
+# Build the LiveKit SIP Phone Bridge Worker.
+FROM node:20-bookworm-slim AS worker-builder
+WORKDIR /app/livekit-worker
+COPY livekit-worker/package*.json ./
+RUN npm ci
+COPY livekit-worker ./
+RUN npm run build
+
 # Production stage
 FROM node:20-bookworm-slim AS production
 
@@ -41,10 +49,12 @@ RUN groupadd -g 1001 voiceai && useradd -u 1001 -g voiceai -m voiceai
 COPY --from=builder --chown=voiceai:voiceai /app/dist ./dist
 COPY --from=builder --chown=voiceai:voiceai /app/package*.json ./
 COPY --from=client-builder --chown=voiceai:voiceai /app/client/dist ./client/dist
+COPY --from=worker-builder --chown=voiceai:voiceai /app/livekit-worker/dist ./livekit-worker/dist
+COPY --from=worker-builder --chown=voiceai:voiceai /app/livekit-worker/package*.json ./livekit-worker/
 COPY --chown=voiceai:voiceai scripts/start-production.cjs ./scripts/start-production.cjs
 
 # Install production dependencies only
-RUN npm ci --omit=dev && npm cache clean --force
+RUN npm ci --omit=dev && npm --prefix livekit-worker ci --omit=dev && npm cache clean --force
 
 # Create necessary directories
 RUN mkdir -p logs data && chown -R voiceai:voiceai logs data
