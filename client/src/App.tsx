@@ -8,6 +8,7 @@ import { PAGE_NAMES, PAGE_ROUTES } from './routes';
 import { Sidebar } from './components/layout/Sidebar';
 import { TopBar } from './components/layout/TopBar';
 import { AgentsTab } from './components/agents/AgentsTab';
+import { OverviewTab } from './components/overview/OverviewTab';
 import { WorkspaceObserve } from './components/monitor/WorkspaceObserve';
 import { CalendarWidget } from './components/calendar/CalendarWidget';
 import { FeatureRegister } from './components/layout/FeatureRegister';
@@ -357,6 +358,14 @@ function StudioApp() {
   const renderTabContent = useCallback((page: TabName) => {
     if (!WORKSPACE_PAGES.has(page)) return <section className="phase-notice"><h2>This feature is being prepared</h2><p>Your private workspace supports agents, knowledge and playground testing. More features will appear as their implementation phases are completed.</p><Link to="/agents">Back to your agents</Link></section>;
     switch (page) {
+      case 'overview':
+        return (
+          <OverviewTab
+            agents={agents}
+            onSelectAgent={agent => { handleSelectAgent(agent); navigate('/agents/' + encodeURIComponent(agent.id)); }}
+            onCreateAgent={() => navigate('/agents/new')}
+          />
+        );
       case 'agents':
         return (
           <AgentsTab
@@ -501,9 +510,9 @@ function StudioApp() {
         />
         <main id="main-content" tabIndex={-1} className="content-container" data-page={activeTab || 'not-found'}>
           <Routes>
-            <Route path="/" element={<Navigate to={PAGE_ROUTES.agents.path} replace />} />
+            <Route path="/" element={<Navigate to={PAGE_ROUTES.overview.path} replace />} />
             {PAGE_NAMES.map(page => (
-              <Route key={page} path={PAGE_ROUTES[page].path} element={<>{['campaigns','evals','hitl','telephony'].includes(page) && <div className="feature-notice" role="note"><strong>Local workspace simulation</strong><p>Campaign dialing, evaluation scores, supervisor audio actions and telephone calls on these showcase screens are simulations. They make no carrier call or provider request. Campaign, evaluation and handoff demo state resets after server restart. Your saved agents, phone registry and appointments remain private.</p><Link to="/features">See every feature and its status →</Link></div>}{renderTabContent(page)}</>} />
+              <Route key={page} path={PAGE_ROUTES[page].path} element={<>{['campaigns','hitl'].includes(page) && <div className="feature-notice" role="note"><strong>Local workspace simulation</strong><p>Campaign dialing and supervisor audio actions on these showcase screens are simulations.</p><Link to="/features">See every feature and its status →</Link></div>}{renderTabContent(page)}</>} />
             ))}
             <Route path="/agents/:agentId" element={renderTabContent('agents')} />
             <Route path="*" element={

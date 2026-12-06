@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { NavLink } from 'react-router-dom';
 import { PAGE_ROUTES } from '../../routes';
 import type { TabName, Agent, DashboardState } from '../../types';
-import { IconBot, IconFlask, IconBook, IconHistory, IconTarget, IconPhone, PersonaAvatar } from '../common/Icons';
+import { IconBot, IconFlask, IconBook, IconHistory, IconTarget, IconPhone, IconActivity, PersonaAvatar } from '../common/Icons';
 import { StudioIcon } from '../common/StudioIcon';
 import { WORKSPACE_PAGES } from '../auth/AuthGate';
 
@@ -19,11 +19,16 @@ interface SidebarProps {
 
 const navigation = [
   {
+    label: 'WORKSPACE', items: [
+      { id: 'overview', label: 'Overview', icon: IconActivity },
+    ]
+  },
+  {
     label: 'BUILD', items: [
       { id: 'agents', label: 'Voice agents', icon: IconBot },
       { id: 'knowledge', label: 'Knowledge base', icon: IconBook },
       { id: 'playground', label: 'Playground', icon: IconFlask },
-      { id: 'evals', label: 'Evaluations', icon: IconTarget },
+      { id: 'evals', label: 'Live evals', icon: IconTarget },
     ]
   },
   {
@@ -33,14 +38,18 @@ const navigation = [
     ]
   },
   {
-    label: 'OBSERVE', items: [
-      { id: 'analytics', label: 'Conversation history', icon: IconHistory },
-      // { id: 'reports', label: 'Analytics', icon: IconActivity },
-      // { id: 'monitor', label: 'Live monitor', icon: IconActivity },
-      // { id: 'inspector', label: 'Inspector', icon: IconInspector },
-      { id: 'features', label: 'All features', icon: IconBot },
+    label: 'REVIEW', items: [
+      { id: 'analytics', label: 'Call history', icon: IconHistory },
     ]
   },
+];
+
+const mobileBottomNav: Array<{ id: TabName; label: string; icon: typeof IconBot }> = [
+  { id: 'overview', label: 'Overview', icon: IconActivity },
+  { id: 'agents', label: 'Agents', icon: IconBot },
+  { id: 'telephony', label: 'Phone', icon: IconPhone },
+  { id: 'analytics', label: 'History', icon: IconHistory },
+  { id: 'knowledge', label: 'Docs', icon: IconBook },
 ];
 
 export function Sidebar({ agents, activeAgent, onSelectAgent, onCreateAgent, connected, dashboardState, open, onClose }: SidebarProps) {
@@ -85,8 +94,21 @@ export function Sidebar({ agents, activeAgent, onSelectAgent, onCreateAgent, con
             <div className="sidebar-agents-list">{agents.map(agent => <button key={agent.id} className={`sidebar-agent-item ${activeAgent?.id === agent.id ? 'active' : ''}`} aria-pressed={activeAgent?.id === agent.id} onClick={() => { onSelectAgent(agent); onClose(); }}><PersonaAvatar name={agent.name} role={agent.role} size={25} /><span className="agent-meta"><span className="agent-name">{agent.name}</span></span>{activeAgent?.id === agent.id && <span className="agent-active-dot" aria-label="Selected">●</span>}</button>)}</div>
           </div>
         </div>
-        <div className="sidebar-footer"><div className="connection-status"><span className={`status-indicator ${connected ? 'connected' : 'disconnected'}`} /><div className="status-details"><span className="status-label">{connected ? 'Live connection ready' : 'Browser preview'}</span><span className="status-sub">{dashboardState.session_id ? 'Session in progress' : 'Streaming text and device voice'}</span></div></div></div>
+        <div className="sidebar-footer"><div className="connection-status"><span className={`status-indicator ${connected ? 'connected' : 'disconnected'}`} /><div className="status-details"><span className="status-label">{connected ? 'LiveKit India South' : 'Studio ready'}</span><span className="status-sub">{dashboardState.session_id ? 'Active voice session' : 'Sub-200ms Cartesia WS'}</span></div></div></div>
       </aside>
+      <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
+        {mobileBottomNav.map(({ id, label, icon: Icon }) => (
+          <NavLink
+            key={id}
+            to={PAGE_ROUTES[id].path}
+            end={id !== 'agents'}
+            className={({ isActive }) => `mobile-bottom-nav-item ${isActive ? 'active' : ''}`}
+          >
+            <Icon size={18} />
+            <span>{label}</span>
+          </NavLink>
+        ))}
+      </nav>
     </>
   );
 }

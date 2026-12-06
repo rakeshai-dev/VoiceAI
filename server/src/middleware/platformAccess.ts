@@ -6,11 +6,13 @@ import { voiceLibraryManager } from '../services/voice_library';
 
 export function platformAccess(req: Request, res: Response, next: NextFunction) {
   if (legacyDemo()) return next();
+  // LiveKit Phone Bridge uses server-to-server timing-safe LIVEKIT_API_SECRET auth, not browser cookies.
+  if (req.path.startsWith('/livekit/bridge/')) return next();
   requireWorkspace(req, res, error => {
     if (error) return next(error);
     sameOrigin(req, res, () => {
       const route = req.path.replace(/\/$/, '');
-      if (route === '/platform') return res.json({ success: true, workspace_id: workspaceId(req), enabled_pages: ['agents', 'knowledge', 'playground', 'analytics', 'campaigns', 'telephony', 'evals', 'hitl', 'monitor', 'inspector', 'calendar', 'reports', 'features'], simulation_pages: ['campaigns', 'evals', 'hitl'] });
+      if (route === '/platform') return res.json({ success: true, workspace_id: workspaceId(req), enabled_pages: ['overview', 'agents', 'knowledge', 'playground', 'analytics', 'campaigns', 'telephony', 'evals', 'hitl', 'monitor', 'inspector', 'calendar', 'reports', 'features'], simulation_pages: ['campaigns', 'hitl'] });
       if (/^\/(campaigns|evals|hitl)(\/|$)/.test(route)) {
         if (req.body?.agent_id && !ownsAgent(req, req.body.agent_id)) return res.status(404).json({ success: false, error: { message: 'Agent not found' } });
         res.set('X-VoiceAI-Mode', 'workspace-simulation');

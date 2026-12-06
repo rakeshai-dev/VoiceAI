@@ -1,6 +1,7 @@
 import type { TabName } from './types';
 
 export const PAGE_ROUTES: Record<TabName, { path: string; title: string }> = {
+  overview: { path: '/overview', title: 'Workspace overview' },
   agents: { path: '/agents', title: 'Voice agents' },
   campaigns: { path: '/campaigns', title: 'Outbound Campaigns' },
   knowledge: { path: '/knowledge', title: 'Knowledge base' },

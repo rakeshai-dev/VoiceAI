@@ -44,7 +44,7 @@ export function AgentsTab({ agents, loading = false, error, onRetry, activeAgent
   const [baseline, setBaseline] = useState('');
   const [editor, setEditor] = useState(false); const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Partial<Agent>>({ ...defaults });
-  const [step, setStep] = useState<'basics' | 'instructions' | 'voice' | 'tools' | 'knowledge' | 'publish'>('basics');
+  const [step, setStep] = useState<'basics' | 'instructions' | 'voice' | 'tools' | 'calendar' | 'knowledge' | 'publish'>('basics');
   interface ToolItem {
     id: string;
     name: string;
@@ -199,7 +199,7 @@ export function AgentsTab({ agents, loading = false, error, onRetry, activeAgent
     return () => controller.abort();
   }, [editor, toolsRetry]);
 
-  useEffect(() => { const section = search.get('section'); if (section === 'basics' || section === 'knowledge' || section === 'publish' || section === 'tools' || section === 'voice' || section === 'instructions') setStep(section); }, [agentId, search]);
+  useEffect(() => { const section = search.get('section'); if (section === 'basics' || section === 'knowledge' || section === 'publish' || section === 'tools' || section === 'calendar' || section === 'voice' || section === 'instructions') setStep(section); }, [agentId, search]);
   useEffect(() => { if (toolEditorOpen) { const panel = document.querySelector<HTMLElement>('.agent-tool-inline'); panel?.scrollIntoView({ behavior: 'smooth', block: 'start' }); panel?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true }); } }, [toolEditorOpen]);
   useEffect(() => { if (agentId) document.title = (agentId === 'new' ? 'Create agent' : draft.name || 'Agent workspace') + ' | VoiceAI'; }, [agentId, draft.name]);
   const toggleTool = (id: string) => setDraft(previous => ({ ...previous, assigned_tools: (previous.assigned_tools || []).includes(id) ? (previous.assigned_tools || []).filter(value => value !== id) : [...(previous.assigned_tools || []), id] }));
@@ -376,7 +376,7 @@ export function AgentsTab({ agents, loading = false, error, onRetry, activeAgent
   };
   const savedAgent = agents.find(value => value.id === editingId);
   const dirty = JSON.stringify(draft) !== baseline;
-  const sections = [{ id: 'basics', title: 'Overview' }, { id: 'instructions', title: 'Instructions' }, { id: 'voice', title: 'Voice & model' }, { id: 'tools', title: 'Tools' }, { id: 'knowledge', title: 'Knowledge' }, { id: 'publish', title: 'Publish' }] as const;
+  const sections = [{ id: 'basics', title: 'Overview' }, { id: 'instructions', title: 'Instructions' }, { id: 'voice', title: 'Voice & model' }, { id: 'tools', title: 'Tools & Webhooks' }, { id: 'calendar', title: 'Calendar (Cal.com)' }, { id: 'knowledge', title: 'Knowledge' }, { id: 'publish', title: 'Publish' }] as const;
   if (agentId && (loading || (agentId !== 'new' && !agents.some(value => value.id === agentId)))) return <section className="agent-route-state"><Link to="/agents">← All agents</Link>{loading ? <p role="status">Loading your agent…</p> : <><h2>{error ? 'Could not load your agent' : 'Agent not found'}</h2><p>{error || 'This agent may have been deleted or belongs to another workspace.'}</p>{error && <button className="btn btn-secondary" onClick={onRetry}>Try again</button>}</>}</section>;
   return <div className="agents-page">
     {!agentId && <AgentRoster agents={agents} activeAgent={activeAgent} voices={voices} loading={loading} error={error} onRetry={onRetry} onCreate={() => open()} onEdit={open} onSelect={agent => { onSelectAgent(agent); open(agent); }} onTest={agent => open(agent)} onCall={onStartVoiceCall} onDelete={onDeleteAgent} onVoiceLibrary={() => setLibrary(true)} onDeploy={agent => navigate('/agents/' + encodeURIComponent(agent.id) + '?section=publish')} onKnowledge={id => navigate('/agents/' + encodeURIComponent(id) + '?section=knowledge')} />}
@@ -391,9 +391,32 @@ export function AgentsTab({ agents, loading = false, error, onRetry, activeAgent
       {step === 'publish' && savedAgent && <>{dirty && <p className="workflow-error">Save your changes in Overview before publishing. Publishing uses your saved agent.</p>}<DeploymentPanel inline agent={savedAgent} onClose={() => setStep('basics')} /></>}
       <div className="agent-editor agent-editor-page" hidden={step === 'knowledge' || step === 'publish'} ref={dialog}>
       <form id="agent-settings-form" onSubmit={save} className="agent-editor-form"><div className="agent-editor-body">
-        <nav className="agent-editor-steps" aria-label="Agent setup steps">{([{ id: 'basics', title: 'Identity', hint: 'Name and purpose' }, { id: 'instructions', title: 'Conversation', hint: 'Greeting and instructions' }, { id: 'voice', title: 'Voice & language', hint: 'Speech and model' }, { id: 'tools', title: 'Tools', hint: 'Add agent tools' }] as const).map((item, index) => <button key={item.id} type="button" className={step === item.id ? 'is-current' : ''} onClick={() => setStep(item.id)} aria-current={step === item.id ? 'step' : undefined}><span>{index + 1}</span><div><strong>{item.title}</strong><small>{item.hint}</small></div></button>)}<div className="editor-tip"><strong>Ready to test?</strong><p>Save your agent, then choose Talk to agent. Allow the microphone and say hello.</p></div></nav>
+        <nav className="agent-editor-steps" aria-label="Agent setup steps">{([{ id: 'basics', title: 'Identity', hint: 'Name & templates' }, { id: 'instructions', title: 'Conversation', hint: 'Greeting & prompt' }, { id: 'voice', title: 'Voice & language', hint: '11 Indian locales' }, { id: 'tools', title: 'Tools & Webhooks', hint: 'Live HTTPS APIs' }, { id: 'calendar', title: 'Calendar (Cal.com)', hint: 'Per-agent IST sync' }] as const).map((item, index) => <button key={item.id} type="button" className={step === item.id ? 'is-current' : ''} onClick={() => setStep(item.id)} aria-current={step === item.id ? 'step' : undefined}><span>{index + 1}</span><div><strong>{item.title}</strong><small>{item.hint}</small></div></button>)}<div className="editor-tip"><strong>Ready to test?</strong><p>Save your agent, then choose Talk to agent. Allow the microphone and say hello.</p></div></nav>
         <div className="agent-editor-fields">{saveError && <p className="workflow-error" role="alert">{saveError}</p>}
-          {step === 'basics' && <><h3>Who is your agent?</h3><p className="field-intro">A clear name and purpose make it easier to find and test your assistant.</p><label htmlFor="agent-name">Agent name <span>Required</span></label><input id="agent-name" maxLength={120} className="form-input" value={draft.name || ''} onChange={event => update('name', event.target.value)} placeholder="e.g. Maya" /><label htmlFor="agent-role">Purpose</label><input id="agent-role" className="form-input" maxLength={200} value={draft.role || ''} onChange={event => update('role', event.target.value)} placeholder="e.g. Customer support for a travel agency" /><div className="editor-agent-preview"><div>{draft.name?.slice(0, 1) || 'A'}</div><section><strong>{draft.name || 'Your agent'}</strong><p>{draft.role || 'Add a purpose above'}</p></section><span>Draft</span></div></>}
+          {step === 'basics' && <>
+            {!editingId && (
+              <div style={{ marginBottom: '1rem' }}>
+                <span style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#64748b', marginBottom: '0.5rem' }}>Start from an India-Ready Template</span>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '0.55rem' }}>
+                  {[
+                    { title: 'Customer Support', sub: 'en-IN / hi-IN · Orders', name: 'Priya', role: 'Customer Support & Billing', lang: 'en-IN', greeting: 'Namaste! I am Priya from customer support. How can I help you today?', prompt: 'You are Priya, a polite Indian customer support specialist. Speak naturally in concise 1-2 sentence spoken replies matching English or Hinglish.' },
+                    { title: 'Appointment Setter', sub: 'Cal.com IST · Clinics', name: 'Ananya', role: 'Consultation & Booking Desk', lang: 'en-IN', greeting: 'Hello! I am Ananya. Would you like to book or reschedule an appointment?', prompt: 'You are Ananya, an appointment booking specialist. Check live Cal.com slots in IST and confirm caller name, email, and time concisely.' },
+                    { title: 'Outbound Sales', sub: '+91 SIP · Lead Qualify', name: 'Rohan', role: 'Inbound & Outbound Sales', lang: 'hi-IN', greeting: 'Namaste! Main Rohan bol raha hoon. Kya aapke paas do minute hain hamare plan ke baare mein baat karne ke liye?', prompt: 'You are Rohan, a friendly Indian sales specialist. Qualify the caller need in 1-2 short spoken sentences in Hindi or Hinglish.' },
+                  ].map(tpl => (
+                    <button
+                      key={tpl.title}
+                      type="button"
+                      onClick={() => setDraft(prev => ({ ...prev, name: tpl.name, role: tpl.role, default_language: tpl.lang, languages_supported: [tpl.lang], greeting: tpl.greeting, system_prompt: tpl.prompt }))}
+                      style={{ textAlign: 'left', padding: '0.65rem 0.75rem', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#f8fafc', cursor: 'pointer' }}
+                    >
+                      <strong style={{ display: 'block', fontSize: '0.82rem', color: '#0f172a' }}>{tpl.title}</strong>
+                      <small style={{ fontSize: '0.72rem', color: '#64748b' }}>{tpl.sub}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <h3>Who is your agent?</h3><p className="field-intro">A clear name and purpose make it easier to find and test your assistant.</p><label htmlFor="agent-name">Agent name <span>Required</span></label><input id="agent-name" maxLength={120} className="form-input" value={draft.name || ''} onChange={event => update('name', event.target.value)} placeholder="e.g. Maya" /><label htmlFor="agent-role">Purpose</label><input id="agent-role" className="form-input" maxLength={200} value={draft.role || ''} onChange={event => update('role', event.target.value)} placeholder="e.g. Customer support for a travel agency" /><div className="editor-agent-preview"><div>{draft.name?.slice(0, 1) || 'A'}</div><section><strong>{draft.name || 'Your agent'}</strong><p>{draft.role || 'Add a purpose above'}</p></section><span>Draft</span></div></>}
           {step === 'instructions' && <><h3>Shape the conversation</h3><p className="field-intro">Write in plain language. Set the tone, what to help with, and what to avoid.</p><label htmlFor="agent-greeting">First greeting</label><textarea id="agent-greeting" className="form-input" rows={3} maxLength={2000} value={draft.greeting || ''} onChange={event => update('greeting', event.target.value)} /><label htmlFor="agent-prompt">Agent instructions <span>Required</span></label><textarea id="agent-prompt" className="form-input" rows={7} maxLength={30000} value={draft.system_prompt || ''} onChange={event => update('system_prompt', event.target.value)} /><small>Example: You help guests with opening hours and bookings. Be friendly, ask one question at a time, and use the attached knowledge for facts.</small></>}
           {step === 'voice' && <><h3>Choose how it sounds</h3><p className="field-intro">Cloud tests use the saved Cartesia voice when enabled. Browser previews use device speech; other provider voices require their own integration.</p><label htmlFor="agent-language">Spoken language</label><select id="agent-language" className="form-select" value={draft.default_language || 'en'} onChange={event => { update('default_language', event.target.value); update('languages_supported', [...new Set([...(draft.languages_supported || []), event.target.value])]); }}>{languages.map(language => <option key={language.code} value={language.code}>{language.name}</option>)}</select><label htmlFor="agent-voice">Provider voice</label><select id="agent-voice" className="form-select" value={draft.voice_id} onChange={event => update('voice_id', event.target.value)}>{!voices.some(voice => voice.id === draft.voice_id) && <option value={draft.voice_id}>Saved voice</option>}{voices.map(voice => <option key={voice.id} value={voice.id}>{voice.name}</option>)}</select>{draft.voice_id?.startsWith('sarvam:') && <small>Sarvam Bulbul active — choose any Indian language above (English India, Hindi, Tamil, Telugu, Kannada, Malayalam, Marathi, Bengali, Gujarati, Punjabi, or Odia). Requires SARVAM_API_KEY in .env.</small>}<label htmlFor="agent-model">Language model</label><select id="agent-model" className="form-select" value={draft.llm_model} onChange={event => update('llm_model', event.target.value)}><option value="gemini/gemini-3.5-flash-lite">Google Gemini 3.5 Flash Lite (Recommended - High Quota)</option><option value="gemini/gemini-flash-lite-latest">Google Gemini Flash Lite Latest (Ultra Fast)</option><option value="gemini/gemini-3.1-flash-lite">Google Gemini 3.1 Flash Lite</option><option value="gemini/gemini-3.5-flash">Google Gemini 3.5 Flash</option><option value="gemini/gemini-3.8-flash">Google Gemini 3.8 Flash</option>{draft.llm_model?.startsWith('gemini/') && !['gemini/gemini-3.5-flash-lite', 'gemini/gemini-flash-lite-latest', 'gemini/gemini-3.1-flash-lite', 'gemini/gemini-3.5-flash', 'gemini/gemini-3.8-flash'].includes(draft.llm_model) && <option value={draft.llm_model}>Saved Gemini model ({draft.llm_model.slice(7)})</option>}<option value="gpt-4o-mini">OpenAI GPT-4o Mini</option><option value="gpt-4o">OpenAI GPT-4o</option><option value="groq/llama-3.1-8b-instant">Groq Llama 3.1 8B</option><option value="openrouter/openrouter/free">OpenRouter Free Auto-Router (Recommended)</option><option value="openrouter/nvidia/nemotron-3.5-lightning:free">OpenRouter Nemotron 3.5 Lightning (Free)</option><option value="openrouter/google/gemma-4-26b-a4b-it:free">OpenRouter Gemma 4 26B (Free)</option><option value="openrouter/openai/gpt-4o-mini">OpenRouter GPT-4o Mini</option><option value="openrouter/google/gemini-2.5-flash">OpenRouter Gemini 2.5 Flash</option>{draft.llm_model?.startsWith('openrouter/') && !['openrouter/openrouter/free', 'openrouter/nvidia/nemotron-3.5-lightning:free', 'openrouter/google/gemma-4-26b-a4b-it:free', 'openrouter/openai/gpt-4o-mini', 'openrouter/google/gemini-2.5-flash'].includes(draft.llm_model) && <option value={draft.llm_model}>Saved OpenRouter model ({draft.llm_model.slice(11)})</option>}</select>{draft.llm_model?.startsWith('openrouter/') && <><label htmlFor="openrouter-model-id">OpenRouter model ID</label><input className="form-input" id="openrouter-model-id" value={draft.llm_model.slice(11)} onChange={event => update('llm_model', 'openrouter/' + event.target.value)} maxLength={120} /><small>Any model slug from openrouter.ai/models. Requires OPENROUTER_API_KEY and live mode on the server.</small></>}{draft.llm_model?.startsWith('gemini/') && <><label htmlFor="gemini-model-id">Gemini model ID</label><input className="form-input" id="gemini-model-id" value={draft.llm_model.slice(7)} onChange={event => update('llm_model', 'gemini/' + event.target.value)} maxLength={120} /><small>Use a model available to your Google AI Studio account. Requires GEMINI_API_KEY and live mode on the server.</small></>}<small>Live model use requires a server key. Free demo mode does not call a language model.</small><details className="editor-advanced"><summary>Advanced settings</summary><label htmlFor="agent-temperature">Response creativity: {draft.llm_temperature}</label><input id="agent-temperature" type="range" min="0" max="2" step="0.1" value={draft.llm_temperature} onChange={event => update('llm_temperature', Number(event.target.value))} /><p>Manage tool assignments in the Tools step.</p></details></>}
           {step === 'tools' && (
@@ -415,39 +438,9 @@ export function AgentsTab({ agents, loading = false, error, onRetry, activeAgent
                 </button>
               </div>
 
-              <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 8, padding: '10px 14px', marginBottom: 14, fontSize: 12, color: '#166534', lineHeight: 1.5 }}>
-                ⚡ <strong>Real Live Tools:</strong> <em>get_weather</em> fetches live Open-Meteo forecasts. Connect <strong>this agent&apos;s own Cal.com calendar</strong> below, or use <strong>+ Create Custom Tool</strong> for any client&apos;s HTTPS webhook.
+              <div className="pill-emerald" style={{ borderRadius: 8, padding: '10px 14px', marginBottom: 14, fontSize: 12, lineHeight: 1.5, fontWeight: 500 }}>
+                ⚡ <strong>Real Live Tools:</strong> <em>get_weather</em> fetches live Open-Meteo forecasts. Use <strong>+ Create Custom Tool</strong> for any client&apos;s HMAC-SHA256 signed HTTPS webhook, or open the <strong>Calendar (Cal.com)</strong> tab for per-agent booking.
               </div>
-
-              {editingId && (
-                <div style={{ marginBottom: 16, padding: '12px 14px', borderRadius: 10, border: '1px solid #c7d2fe', background: '#f8fafc' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-                    <div>
-                      <strong style={{ fontSize: 13, color: '#111827' }}>📅 Agent Calendar (Cal.com → Google / Outlook Sync)</strong>
-                      <small style={{ display: 'block', color: '#4b5563', marginTop: 2 }}>
-                        Private to <strong>{draft.name || 'this agent'}</strong> only. Enables live <code>calcom_check_slots</code> and <code>calcom_book_meeting</code>.
-                      </small>
-                    </div>
-                    <span className={`latency-pill ${agentCalcom?.configured ? 'is-fast' : 'is-mid'}`}>
-                      {agentCalcom?.configured ? `Connected (${agentCalcom.key_hint})` : 'Not Connected'}
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <input type="password" className="form-input" style={{ flex: '1 1 190px' }} placeholder={agentCalcom?.configured ? 'Paste new Cal.com API key to update' : 'Cal.com API Key (cal_live_...)'} value={calKeyInput} onChange={e => setCalKeyInput(e.target.value)} />
-                    <input type="number" className="form-input" style={{ width: 135 }} placeholder="Event Type ID" value={calEventIdInput} onChange={e => setCalEventIdInput(e.target.value)} />
-                    <input type="text" className="form-input" style={{ width: 135 }} placeholder="Asia/Kolkata" value={calTzInput} onChange={e => setCalTzInput(e.target.value)} />
-                    <button type="button" className="btn btn-primary" disabled={calBusy} onClick={() => void saveAgentCalcom()}>{calBusy ? 'Saving…' : 'Save Calendar'}</button>
-                    {agentCalcom?.configured && (
-                      <>
-                        <button type="button" className="btn btn-secondary" disabled={calBusy} onClick={() => void testAgentCalcom()}>Test Live Slots</button>
-                        <button type="button" className="btn btn-secondary" disabled={calBusy} onClick={() => void disconnectAgentCalcom()}>Disconnect</button>
-                      </>
-                    )}
-                  </div>
-                  {calMsg && <p role="status" style={{ margin: '8px 0 0', fontSize: 12, color: '#4338ca' }}>{calMsg}</p>}
-                  {calSlots.length > 0 && <p style={{ margin: '6px 0 0', fontSize: 12, color: '#166534' }}><strong>Live open slots:</strong> {calSlots.join(' · ')}</p>}
-                </div>
-              )}
 
               {toolsLoading && <p role="status">Loading tools…</p>}
               {toolsError && (
@@ -534,6 +527,61 @@ export function AgentsTab({ agents, loading = false, error, onRetry, activeAgent
                   </div>
                 </label>
               ))}
+            </>
+          )}
+          {step === 'calendar' && (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+                <div>
+                  <h3 style={{ margin: 0 }}>Per-Agent Calendar (Cal.com)</h3>
+                  <p className="field-intro" style={{ margin: '4px 0 0 0' }}>
+                    Isolated to <strong>{draft.name || 'this agent'}</strong> only — never shared with other agents or clients.
+                  </p>
+                </div>
+                <span className={`latency-pill ${agentCalcom?.configured ? 'is-fast' : 'is-mid'}`}>
+                  {agentCalcom?.configured ? `Connected · AES-256-GCM (${agentCalcom.key_hint})` : 'Not Connected'}
+                </span>
+              </div>
+              {!editingId ? (
+                <p className="field-intro">Create and save this agent first, then paste its private Cal.com API key and Event Type ID here.</p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Cal.com API Key (Encrypted at rest)</label>
+                      <input type="password" className="form-input" placeholder={agentCalcom?.configured ? 'Paste new Cal.com API key to update' : 'cal_live_...'} value={calKeyInput} onChange={e => setCalKeyInput(e.target.value)} />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Event Type ID</label>
+                      <input type="number" className="form-input" placeholder="e.g. 48219" value={calEventIdInput} onChange={e => setCalEventIdInput(e.target.value)} />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Timezone</label>
+                      <input type="text" className="form-input" placeholder="Asia/Kolkata" value={calTzInput} onChange={e => setCalTzInput(e.target.value)} />
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button type="button" className="btn btn-primary" disabled={calBusy} onClick={() => void saveAgentCalcom()}>{calBusy ? 'Saving…' : 'Save & Encrypt Credentials'}</button>
+                    {agentCalcom?.configured && (
+                      <>
+                        <button type="button" className="btn btn-secondary" disabled={calBusy} onClick={() => void testAgentCalcom()}>Test Live Slots</button>
+                        <button type="button" className="btn btn-secondary" style={{ color: '#be123c', borderColor: '#fecdd3' }} disabled={calBusy} onClick={() => void disconnectAgentCalcom()}>Disconnect</button>
+                      </>
+                    )}
+                  </div>
+                  <p style={{ margin: 0, fontSize: 12, color: '#64748b' }}>
+                    Once connected, live <code>calcom_check_slots</code> and <code>calcom_book_meeting</code> tools are automatically enabled for <strong>{draft.name}</strong>.
+                  </p>
+                  {calMsg && <p role="status" style={{ margin: 0, fontSize: 12, color: '#4338ca' }}>{calMsg}</p>}
+                  {calSlots.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+                      {calSlots.map(slot => (
+                        <span key={slot} className="pill-indigo" style={{ padding: '0.25rem 0.6rem', borderRadius: 6, fontSize: 12, fontFamily: 'var(--font-mono)' }}>{slot}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </>
           )}
         </div></div>

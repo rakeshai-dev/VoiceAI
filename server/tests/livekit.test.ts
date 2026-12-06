@@ -4,6 +4,7 @@ import request from 'supertest';
 import config from '../src/config';
 import { attachLiveKitSipNumber, createLiveKitRoomToken, livekitStatus } from '../src/services/livekit';
 import livekitRouter from '../src/routes/livekit';
+import { platformAccess } from '../src/middleware/platformAccess';
 
 describe('LiveKit WebRTC & SIP service', () => {
   const prev = { ...config.livekit };
@@ -96,6 +97,7 @@ describe('LiveKit WebRTC & SIP service', () => {
 
     const app = express();
     app.use(express.json());
+    app.use('/api', platformAccess);
     app.use('/api/livekit', livekitRouter);
 
     // Rejects missing/wrong secret

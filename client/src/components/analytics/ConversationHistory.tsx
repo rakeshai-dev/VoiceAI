@@ -152,7 +152,7 @@ export function ConversationHistory() {
                 <div className="latency-waterfall-pills">
                   {selected.analysis && <span className={`latency-pill ${selected.analysis.sentiment === 'positive' ? 'is-fast' : selected.analysis.sentiment === 'negative' ? 'is-slow' : 'is-mid'}`}>{selected.analysis.sentiment}</span>}
                   {selected.analysis && <span className="latency-pill">{selected.analysis.resolution.replace(/_/g, ' ')}</span>}
-                  <button className="btn btn-secondary" style={{ fontSize: '0.76rem', padding: '0.3rem 0.65rem' }} disabled={analyzing} onClick={() => void runPostCallAnalysis()}>
+                  <button className="btn btn-primary" style={{ fontSize: '0.78rem', padding: '0.4rem 0.85rem' }} disabled={analyzing} onClick={() => void runPostCallAnalysis()}>
                     {analyzing ? 'Analyzing…' : selected.analysis ? 'Re-analyze' : 'Analyze call'}
                   </button>
                 </div>
