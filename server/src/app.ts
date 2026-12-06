@@ -89,15 +89,21 @@ app.use(helmet({
     },
   },
 }));
-app.use(cors({
-  origin: (origin, callback) => {
-    if (!origin || config.corsOrigin === '*' || allowedCorsOrigins.includes(origin)) {
-      callback(null, true);
-    } else {
-      callback(new Error('Not allowed by CORS'));
+app.use(cors((req, callback) => {
+  const origin = req.header('Origin');
+  if (!origin || config.corsOrigin === '*' || allowedCorsOrigins.includes(origin)) {
+    return callback(null, { origin: true, credentials: true });
+  }
+  // Always allow same-origin requests (e.g. Vite crossorigin module scripts/CSS on Render or custom domains)
+  try {
+    const reqHost = req.header('X-Forwarded-Host') || req.header('Host') || '';
+    if (reqHost && new URL(origin).host === reqHost.split(',')[0].trim()) {
+      return callback(null, { origin: true, credentials: true });
     }
-  },
-  credentials: true,
+  } catch {
+    // Ignore malformed origin header
+  }
+  return callback(null, { origin: false, credentials: false });
 }));
 app.use(compression());
 app.use(express.json({ limit: '15mb' }));
