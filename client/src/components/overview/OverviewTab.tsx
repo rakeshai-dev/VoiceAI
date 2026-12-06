@@ -37,6 +37,8 @@ interface RecentCall {
 export function OverviewTab({ agents, onSelectAgent, onCreateAgent }: OverviewTabProps) {
   const [usage, setUsage] = useState<UsageData | null>(null);
   const [recentCalls, setRecentCalls] = useState<RecentCall[]>([]);
+  const [allCalls, setAllCalls] = useState<RecentCall[]>([]);
+  const [chartMetric, setChartMetric] = useState<'calls' | 'latency'>('calls');
   const [livekitReady, setLivekitReady] = useState<{ reachable: boolean; inbound: number; outbound: number }>({ reachable: false, inbound: 0, outbound: 0 });
   const [loading, setLoading] = useState(true);
 
@@ -44,12 +46,15 @@ export function OverviewTab({ agents, onSelectAgent, onCreateAgent }: OverviewTa
     const controller = new AbortController();
     Promise.all([
       fetch('/api/conversations/usage', { signal: controller.signal }).then(r => r.ok ? r.json() : null).catch(() => null),
-      fetch('/api/conversations/history?page=1&page_size=5', { signal: controller.signal }).then(r => r.ok ? r.json() : null).catch(() => null),
+      fetch('/api/conversations/history?page=1&page_size=50', { signal: controller.signal }).then(r => r.ok ? r.json() : null).catch(() => null),
       fetch('/api/livekit/status', { signal: controller.signal }).then(r => r.ok ? r.json() : null).catch(() => null),
     ]).then(([usageRes, histRes, lkRes]) => {
       if (controller.signal.aborted) return;
       if (usageRes?.usage) setUsage(usageRes.usage);
-      if (Array.isArray(histRes?.conversations)) setRecentCalls(histRes.conversations);
+      if (Array.isArray(histRes?.conversations)) {
+        setAllCalls(histRes.conversations);
+        setRecentCalls(histRes.conversations.slice(0, 5));
+      }
       if (lkRes?.sip) {
         setLivekitReady({
           reachable: !!lkRes.sip.reachable,
@@ -62,6 +67,33 @@ export function OverviewTab({ agents, onSelectAgent, onCreateAgent }: OverviewTa
     });
     return () => controller.abort();
   }, []);
+
+  // Build 7-day trend buckets from real workspace conversation history
+  const trendDays = (() => {
+    const days: Array<{ key: string; label: string; calls: number; avgMs: number }> = [];
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    for (let offset = 6; offset >= 0; offset--) {
+      const d = new Date(today.getTime() - offset * 86400_000);
+      const key = d.toISOString().slice(0, 10);
+      const label = offset === 0 ? 'Today' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      const matching = allCalls.filter(c => new Date(c.started_at).toISOString().slice(0, 10) === key);
+      const latencies = matching.map(c => c.processing_ms).filter((v): v is number => typeof v === 'number' && v > 0);
+      const avgMs = latencies.length ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length) : 0;
+      days.push({ key, label, calls: matching.length, avgMs });
+    }
+    return days;
+  })();
+
+  const maxTrendVal = Math.max(1, ...trendDays.map(d => chartMetric === 'calls' ? d.calls : d.avgMs));
+  const chartPoints = trendDays.map((d, idx) => {
+    const val = chartMetric === 'calls' ? d.calls : d.avgMs;
+    const x = 28 + (idx / Math.max(1, trendDays.length - 1)) * 544;
+    const y = 132 - (val / maxTrendVal) * 104;
+    return { ...d, x, y, val };
+  });
+  const polylineStr = chartPoints.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const areaStr = `28,136 ${polylineStr} 572,136`;
 
   const sentimentClass = (s?: string) => s === 'positive' ? 'pill-emerald' : s === 'negative' ? 'pill-rose' : 'pill-amber';
   const resolutionClass = (r?: string) => r === 'resolved' ? 'pill-emerald' : r === 'escalated' ? 'pill-rose' : 'pill-amber';
@@ -128,6 +160,87 @@ export function OverviewTab({ agents, onSelectAgent, onCreateAgent }: OverviewTa
           </div>
           <div className="overview-kpi-num">₹{(usage?.estimated_cost_inr ?? 0).toFixed(2)}</div>
           <div className="overview-kpi-sub">₹{(usage?.avg_cost_per_min_inr ?? 0.96).toFixed(2)}/min blended</div>
+        </div>
+      </div>
+
+      {/* 7-Day Live Activity & Latency Chart */}
+      <div className="overview-card">
+        <div className="overview-card-header">
+          <div>
+            <h3>Call Volume &amp; Latency (Last 7 Days)</h3>
+            <span style={{ fontSize: '0.76rem', color: '#64748b' }}>Live telemetry from your workspace call history</span>
+          </div>
+          <div style={{ display: 'inline-flex', background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '2px' }}>
+            <button
+              type="button"
+              onClick={() => setChartMetric('calls')}
+              style={{
+                border: 'none',
+                borderRadius: '6px',
+                padding: '0.3rem 0.65rem',
+                fontSize: '0.76rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                background: chartMetric === 'calls' ? '#ffffff' : 'transparent',
+                color: chartMetric === 'calls' ? '#0f172a' : '#64748b',
+                boxShadow: chartMetric === 'calls' ? '0 1px 2px rgba(15,23,42,0.08)' : 'none',
+              }}
+            >
+              Calls
+            </button>
+            <button
+              type="button"
+              onClick={() => setChartMetric('latency')}
+              style={{
+                border: 'none',
+                borderRadius: '6px',
+                padding: '0.3rem 0.65rem',
+                fontSize: '0.76rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                background: chartMetric === 'latency' ? '#ffffff' : 'transparent',
+                color: chartMetric === 'latency' ? '#0f172a' : '#64748b',
+                boxShadow: chartMetric === 'latency' ? '0 1px 2px rgba(15,23,42,0.08)' : 'none',
+              }}
+            >
+              Avg Latency (ms)
+            </button>
+          </div>
+        </div>
+        <div style={{ width: '100%', overflowX: 'auto' }}>
+          <svg viewBox="0 0 600 162" style={{ width: '100%', height: '165px', display: 'block' }} role="img" aria-label="7-day workspace call volume and latency trend">
+            <defs>
+              <linearGradient id="overviewTrendGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={chartMetric === 'calls' ? '#4f46e5' : '#10b981'} stopOpacity="0.24" />
+                <stop offset="100%" stopColor={chartMetric === 'calls' ? '#4f46e5' : '#10b981'} stopOpacity="0.01" />
+              </linearGradient>
+            </defs>
+            {[32, 66, 100, 136].map(y => (
+              <line key={y} x1="24" y1={y} x2="576" y2={y} stroke="#e2e8f0" strokeDasharray="3 3" strokeWidth="1" />
+            ))}
+            <polygon points={areaStr} fill="url(#overviewTrendGrad)" />
+            <polyline
+              fill="none"
+              stroke={chartMetric === 'calls' ? '#4f46e5' : '#10b981'}
+              strokeWidth="2.5"
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              points={polylineStr}
+            />
+            {chartPoints.map(p => (
+              <g key={p.key}>
+                <circle cx={p.x} cy={p.y} r="4" fill="#ffffff" stroke={chartMetric === 'calls' ? '#4f46e5' : '#10b981'} strokeWidth="2.2">
+                  <title>{`${p.label}: ${p.val} ${chartMetric === 'calls' ? 'calls' : 'ms'}`}</title>
+                </circle>
+                {p.val > 0 && (
+                  <text x={p.x} y={Math.max(16, p.y - 10)} textAnchor="middle" fontSize="10" fontWeight="700" fill="#334155">
+                    {chartMetric === 'calls' ? p.val : `${p.val}ms`}
+                  </text>
+                )}
+                <text x={p.x} y="154" textAnchor="middle" fontSize="10" fill="#64748b">{p.label}</text>
+              </g>
+            ))}
+          </svg>
         </div>
       </div>
 

@@ -93,7 +93,16 @@ export function LiveVoiceCallModal({ isOpen, onClose, agent, demo = false, onVie
     <div className="voice-test-layout"><section className="voice-control-panel">
       <div className="voice-agent-orb">{agent.name.slice(0, 1)}</div><h3>{agent.name}</h3><p>{agent.role}</p>
       <button className={`voice-mic-button ${voice.active ? 'is-listening' : ''}`} onClick={micClick} disabled={(prepared && !session) || phase === 'ended'} aria-label={!prepared ? 'Connect agent test' : voice.active ? 'Pause conversation microphone' : 'Start conversation microphone'}><IconMic size={34} /></button>
-      <strong className="voice-status" role="status">{status}</strong>
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '5px 12px', borderRadius: '999px', background: voice.phase === 'speaking' ? '#ecfdf5' : voice.phase === 'thinking' ? '#fffbeb' : '#eef2ff', border: `1px solid ${voice.phase === 'speaking' ? '#a7f3d0' : voice.phase === 'thinking' ? '#fde68a' : '#c7d2fe'}` }}>
+        {(voice.phase === 'speaking' || voice.phase === 'listening') && (
+          <div className="voice-wave-bars" aria-hidden="true" style={{ height: '16px' }}>
+            <span /><span /><span /><span /><span /><span />
+          </div>
+        )}
+        <strong className="voice-status" role="status" style={{ fontSize: '0.78rem', color: voice.phase === 'speaking' ? '#047857' : voice.phase === 'thinking' ? '#b45309' : '#4338ca' }}>
+          {status}{firstAudioMs !== null && voice.phase === 'speaking' ? ` · ${firstAudioMs} ms` : ''}
+        </strong>
+      </div>
       <div style={{ display: 'flex', gap: '6px', margin: '6px 0', justifyContent: 'center' }}>
         <button type="button" className={`btn btn-sm ${speakerMode ? 'btn-primary' : 'btn-outline'}`} onClick={() => setSpeakerMode(true)} title="Speaker mode stops speaker sound from cutting off the agent">🔊 Speaker (Echo-Safe)</button>
         <button type="button" className={`btn btn-sm ${!speakerMode ? 'btn-primary' : 'btn-outline'}`} onClick={() => setSpeakerMode(false)} title="Use with headphones for hands-free barge-in">🎧 Headphones (Barge-in)</button>

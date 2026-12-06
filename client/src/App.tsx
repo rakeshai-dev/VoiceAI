@@ -31,6 +31,7 @@ import './studio.css';
 import './workflows.css';
 import './showcase.css';
 import { AuthGate, WORKSPACE_PAGES } from './components/auth/AuthGate';
+import { ToastProvider } from './components/common/Toast';
 import { openConversation, streamTurn, endConversation } from './utils/conversation';
 import { PublicWidget } from './components/voice/PublicWidget';
 import { WidgetPreview } from './components/voice/WidgetPreview';
@@ -531,4 +532,4 @@ function StudioApp() {
   );
 }
 
-export default function App() { return window.location.pathname.startsWith('/widget/') ? <PublicWidget /> : window.location.pathname.startsWith('/preview/') ? <WidgetPreview /> : <AuthGate><StudioApp /></AuthGate>; }
+export default function App() { return window.location.pathname.startsWith('/widget/') ? <PublicWidget /> : window.location.pathname.startsWith('/preview/') ? <WidgetPreview /> : <ToastProvider><AuthGate><StudioApp /></AuthGate></ToastProvider>; }

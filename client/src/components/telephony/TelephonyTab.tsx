@@ -14,6 +14,7 @@ import {
   IconShieldCheck,
   IconZap,
 } from '../common/Icons';
+import { useToast } from '../common/Toast';
 
 interface TelephonyTabProps {
   agents: Agent[];
@@ -42,7 +43,9 @@ export function TelephonyTab({ agents }: TelephonyTabProps) {
   const [loading, setLoading] = useState<boolean>(true);
   const [busy, setBusy] = useState<boolean>(false);
   const [deletingId, setDeletingId] = useState<string>('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string>('');
   const [copiedUri, setCopiedUri] = useState<boolean>(false);
+  const { pushToast } = useToast();
   const [statusMessage, setStatusMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
   // Attach Indian +91 BYO SIP Number form
@@ -98,6 +101,7 @@ export function TelephonyTab({ agents }: TelephonyTabProps) {
     if (!livekitInfo?.sip_uri_hint) return;
     navigator.clipboard.writeText(livekitInfo.sip_uri_hint);
     setCopiedUri(true);
+    pushToast('LiveKit SIP URI copied to clipboard', 'success');
     setTimeout(() => setCopiedUri(false), 2000);
   };
 
@@ -146,18 +150,26 @@ export function TelephonyTab({ agents }: TelephonyTabProps) {
   };
 
   const handleDeleteTrunk = async (trunkId: string, label: string) => {
-    if (!window.confirm(`Remove LiveKit SIP trunk "${label}" (${trunkId})?`)) return;
+    if (confirmDeleteId !== trunkId) {
+      setConfirmDeleteId(trunkId);
+      setTimeout(() => setConfirmDeleteId(prev => prev === trunkId ? '' : prev), 4000);
+      return;
+    }
+    setConfirmDeleteId('');
     setDeletingId(trunkId);
     setStatusMessage(null);
     try {
       const res = await fetch(`/api/livekit/sip/trunks/${encodeURIComponent(trunkId)}`, { method: 'DELETE' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error?.message || 'Could not remove SIP trunk.');
+      pushToast(`Removed SIP trunk "${label}"`, 'success');
       setStatusMessage({ kind: 'success', text: `Removed SIP trunk ${trunkId}.` });
       if (dialTrunkId === trunkId) setDialTrunkId('');
       await fetchLiveKit();
     } catch (err) {
-      setStatusMessage({ kind: 'error', text: err instanceof Error ? err.message : 'Failed to remove SIP trunk.' });
+      const msg = err instanceof Error ? err.message : 'Failed to remove SIP trunk.';
+      pushToast(msg, 'error');
+      setStatusMessage({ kind: 'error', text: msg });
     } finally {
       setDeletingId('');
     }
@@ -453,12 +465,12 @@ export function TelephonyTab({ agents }: TelephonyTabProps) {
                         </td>
                         <td style={{ textAlign: 'right' }}>
                           <button
-                            className="btn-delete-row"
-                            title="Delete SIP trunk"
+                            className={confirmDeleteId === trunk.sip_trunk_id ? 'btn btn-danger btn-sm' : 'btn-delete-row'}
+                            title={confirmDeleteId === trunk.sip_trunk_id ? 'Click again to confirm deletion' : 'Delete SIP trunk'}
                             disabled={deletingId === trunk.sip_trunk_id}
                             onClick={() => void handleDeleteTrunk(trunk.sip_trunk_id, trunk.name)}
                           >
-                            <IconTrash size={14} />
+                            {confirmDeleteId === trunk.sip_trunk_id ? 'Confirm?' : <IconTrash size={14} />}
                           </button>
                         </td>
                       </tr>
