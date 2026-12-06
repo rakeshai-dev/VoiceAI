@@ -70,8 +70,10 @@ interface BridgeStartResponse {
 }
 
 export default defineAgent({
-  prewarm: async (proc: JobProcess) => {
-    proc.userData.vad = await silero.VAD.load();
+  // Lazy-load Silero VAD inside entry() so 0.1 vCPU / 512MB free-tier hosts
+  // don't time out prewarming ONNX models while idle.
+  prewarm: async (_proc: JobProcess) => {
+    // No-op on startup; Silero VAD loads on first live SIP call.
   },
 
   entry: async (ctx: JobContext) => {
@@ -168,5 +170,10 @@ export default defineAgent({
 });
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {
-  cli.runApp(new ServerOptions({ agent: __filename }));
+  cli.runApp(new ServerOptions({
+    agent: __filename,
+    numIdleProcesses: 1,
+    initializeProcessTimeout: 60_000,
+    port: 0,
+  }));
 }
