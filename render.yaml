@@ -56,7 +56,7 @@ services:
       - key: LIVEKIT_API_SECRET
         sync: false
       - key: LIVEKIT_WORKER_ENABLED
-        value: "true"
+        value: "false"
       - key: CLOUDINARY_CLOUD_NAME
         sync: false
       - key: CLOUDINARY_API_KEY

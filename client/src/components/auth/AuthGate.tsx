@@ -6,7 +6,7 @@ import { IconMic } from '../common/Icons';
 interface User { id: string; name: string; email: string; workspace_id: string }
 const AuthContext = createContext<{ user: User | null; logout: () => Promise<void> }>({ user: null, logout: async () => {} });
 export const useAccount = () => useContext(AuthContext);
-export const WORKSPACE_PAGES = new Set(['overview', 'agents', 'knowledge', 'playground', 'analytics', 'campaigns', 'telephony', 'evals', 'hitl', 'monitor', 'inspector', 'reports', 'calendar', 'features']);
+export const WORKSPACE_PAGES = new Set(['overview', 'agents', 'knowledge', 'playground', 'analytics', 'campaigns', 'telephony', 'evals', 'hitl', 'monitor', 'inspector', 'reports', 'calendar', 'features', 'mcp']);
 const demoAgent = { id: 'public-demo', name: 'Maya', role: 'Browser voice demo', avatar: '🎧', voice_id: 'browser', llm_model: 'demo', llm_temperature: .3, system_prompt: '', assigned_tools: [], greeting: 'Namaste! I am Maya. Ask me anything to try live voice.' };
 
 const INDIAN_LOCALES = ['en-IN', 'hi-IN', 'ta-IN', 'te-IN', 'kn-IN', 'ml-IN', 'mr-IN', 'bn-IN', 'gu-IN', 'pa-IN', 'od-IN'];

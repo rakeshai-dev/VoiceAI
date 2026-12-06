@@ -12,7 +12,7 @@ export function platformAccess(req: Request, res: Response, next: NextFunction) 
     if (error) return next(error);
     sameOrigin(req, res, () => {
       const route = req.path.replace(/\/$/, '');
-      if (route === '/platform') return res.json({ success: true, workspace_id: workspaceId(req), enabled_pages: ['overview', 'agents', 'knowledge', 'playground', 'analytics', 'campaigns', 'telephony', 'evals', 'hitl', 'monitor', 'inspector', 'calendar', 'reports', 'features'], simulation_pages: ['campaigns', 'hitl'] });
+      if (route === '/platform') return res.json({ success: true, workspace_id: workspaceId(req), enabled_pages: ['overview', 'agents', 'knowledge', 'playground', 'analytics', 'campaigns', 'telephony', 'evals', 'hitl', 'monitor', 'inspector', 'calendar', 'reports', 'features', 'mcp'], simulation_pages: ['campaigns', 'hitl'] });
       if (/^\/(campaigns|evals|hitl)(\/|$)/.test(route)) {
         if (req.body?.agent_id && !ownsAgent(req, req.body.agent_id)) return res.status(404).json({ success: false, error: { message: 'Agent not found' } });
         res.set('X-VoiceAI-Mode', 'workspace-simulation');
@@ -30,6 +30,7 @@ export function platformAccess(req: Request, res: Response, next: NextFunction) 
       if (route.startsWith('/conversations')) return next();
       if (route.startsWith('/livekit')) return next();
       if (route.startsWith('/calcom')) return next();
+      if (route.startsWith('/mcp')) return next();
       if (route.startsWith('/knowledge') && route !== '/knowledge/seed') return next();
       if (route === '/playground/test' && req.method === 'POST') {
         const id = req.body.agent_id;

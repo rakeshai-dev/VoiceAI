@@ -670,5 +670,37 @@
       "__c_pricing": 1
     },
     "magnitude": 8.717797887081348
+  },
+  {
+    "id": "chk_doc_mxbig048_91d7c9_0",
+    "doc_id": "doc_mxbig048_91d7c9",
+    "agent_id": "agent_aadd0f85-a330-4a44-b1c1-78f1d3c6a291",
+    "chunk_index": 0,
+    "text": "Patients can cancel or reschedule dental appointments free of charge up to 24 hours before the visit.",
+    "metadata": {
+      "title": "Dental Clinic Cancellation Policy",
+      "filename": "dental_clinic_cancellation_policy.md",
+      "token_count": 17
+    },
+    "term_frequencies": {
+      "24": 1,
+      "patients": 1,
+      "patient": 1,
+      "cancel": 1,
+      "reschedule": 1,
+      "dental": 1,
+      "appointments": 1,
+      "appointment": 1,
+      "free": 1,
+      "charge": 1,
+      "hours": 1,
+      "hour": 1,
+      "visit": 1,
+      "__c_hours": 1,
+      "__c_pricing": 1,
+      "__c_cancel": 1,
+      "__c_booking": 1
+    },
+    "magnitude": 4.123105625617661
   }
 ]

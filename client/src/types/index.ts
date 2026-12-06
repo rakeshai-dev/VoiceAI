@@ -440,7 +440,7 @@ export interface SoftphoneSession {
   media_stream_url: string;
 }
 
-export type TabName = 'overview' | 'agents' | 'campaigns' | 'evals' | 'hitl' | 'knowledge' | 'playground' | 'telephony' | 'analytics' | 'monitor' | 'inspector' | 'reports' | 'calendar' | 'features';
+export type TabName = 'overview' | 'agents' | 'campaigns' | 'evals' | 'hitl' | 'knowledge' | 'playground' | 'telephony' | 'analytics' | 'monitor' | 'inspector' | 'reports' | 'calendar' | 'features' | 'mcp';
 
 export const FRAME_TYPES = {
   AUDIO: 0x01,

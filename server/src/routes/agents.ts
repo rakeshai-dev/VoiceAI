@@ -114,6 +114,48 @@ export function ownsAgent(req: Request, id: string): boolean {
   const workspace = workspaceId(req);
   return !!getAgentById(id) && (!workspace || getAgentById(id)?.workspace_id === workspace);
 }
+export function listWorkspaceAgents(workspace: string): AgentModel[] {
+  return agents.filter(agent => agent.workspace_id === workspace);
+}
+export async function upsertWorkspaceAgent(
+  workspace: string,
+  input: Partial<AgentModel> & { name?: string; id?: string }
+): Promise<AgentModel> {
+  const existing = input.id ? agents.find(a => a.id === input.id && a.workspace_id === workspace) : undefined;
+  if (input.id && !existing) {
+    throw new Error('AGENT_NOT_FOUND');
+  }
+  const agentId = existing?.id || `agent_${crypto.randomUUID()}`;
+  const name = (input.name ?? existing?.name ?? '').trim();
+  if (!name) throw new Error('AGENT_NAME_REQUIRED');
+
+  const merged: AgentModel = {
+    id: agentId,
+    workspace_id: workspace,
+    name,
+    role: input.role ?? existing?.role ?? 'Voice Assistant',
+    avatar: input.avatar ?? existing?.avatar ?? '🤖',
+    voice_id: input.voice_id ?? existing?.voice_id ?? 'a0e99841-438c-4a64-b679-ae501e7d6091',
+    voice_name: input.voice_name ?? existing?.voice_name ?? 'Maya (Cartesia Sonic)',
+    llm_model: input.llm_model ?? existing?.llm_model ?? 'openrouter/openrouter/free',
+    llm_temperature: typeof input.llm_temperature === 'number' ? input.llm_temperature : (existing?.llm_temperature ?? 0.3),
+    system_prompt: input.system_prompt ?? existing?.system_prompt ?? `You are ${name}, a concise and helpful voice assistant. Reply in short spoken sentences without markdown.`,
+    assigned_tools: input.assigned_tools ?? existing?.assigned_tools ?? [],
+    greeting: input.greeting ?? existing?.greeting ?? `Hello! I am ${name}. How can I assist you today?`,
+    is_default: false,
+    languages_supported: input.languages_supported ?? existing?.languages_supported ?? ['en-IN'],
+    default_language: input.default_language ?? existing?.default_language ?? 'en-IN',
+    auto_switch_language: input.auto_switch_language ?? existing?.auto_switch_language ?? true,
+  };
+
+  const parsedAgent = AgentRecordModel.parse(merged);
+  await editAgents(() => {
+    const idx = agents.findIndex(a => a.id === agentId);
+    if (idx >= 0) agents[idx] = parsedAgent;
+    else agents.push(parsedAgent);
+  });
+  return getAgentById(agentId)!;
+}
 function visibleAgents(req: Request) { return agents.filter(agent => !workspaceId(req) || agent.workspace_id === workspaceId(req)); }
 
 // Serialize edits so a failed save cannot roll back another request's changes.

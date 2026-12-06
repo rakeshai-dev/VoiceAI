@@ -14,6 +14,7 @@ export const PAGE_ROUTES: Record<TabName, { path: string; title: string }> = {
   inspector: { path: '/inspector', title: 'Inspector' },
   reports: { path: '/analytics', title: 'Analytics' },
   calendar: { path: '/calendar', title: 'Appointments' },
+  mcp: { path: '/integrations/mcp', title: 'MCP Connect' },
   features: { path: '/features', title: 'All features' },
 };
 

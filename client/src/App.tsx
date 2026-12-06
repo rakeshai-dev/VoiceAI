@@ -9,6 +9,7 @@ import { Sidebar } from './components/layout/Sidebar';
 import { TopBar } from './components/layout/TopBar';
 import { AgentsTab } from './components/agents/AgentsTab';
 import { OverviewTab } from './components/overview/OverviewTab';
+import { McpConnectTab } from './components/mcp/McpConnectTab';
 import { WorkspaceObserve } from './components/monitor/WorkspaceObserve';
 import { CalendarWidget } from './components/calendar/CalendarWidget';
 import { FeatureRegister } from './components/layout/FeatureRegister';
@@ -429,6 +430,8 @@ function StudioApp() {
             agents={agents}
           />
         );
+      case 'mcp':
+        return <McpConnectTab />;
       case 'hitl':
         return (
           <HITLTab

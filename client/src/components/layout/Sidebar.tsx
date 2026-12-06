@@ -29,6 +29,7 @@ const navigation = [
       { id: 'knowledge', label: 'Knowledge base', icon: IconBook },
       { id: 'playground', label: 'Playground', icon: IconFlask },
       { id: 'evals', label: 'Live evals', icon: IconTarget },
+      { id: 'mcp', label: 'MCP Connect', icon: IconFlask },
     ]
   },
   {

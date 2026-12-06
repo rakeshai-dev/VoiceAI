@@ -55,3 +55,5 @@ server/data/calcom_integrations.json
 server/data/recordings.json
 server/data/recordings/*.webm
 .mcp.json
+
+server/data/mcp_api_keys.json

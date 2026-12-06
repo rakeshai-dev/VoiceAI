@@ -41,6 +41,7 @@ import authRoutes from './routes/auth';
 import conversationRoutes from './routes/conversations';
 import livekitRoutes from './routes/livekit';
 import calcomRoutes from './routes/calcom';
+import { mcpKeysRouter, mcpProtocolRouter } from './routes/mcp';
 import publicRoutes from './routes/public';
 import { platformAccess } from './middleware/platformAccess';
 import { legacyDemo } from './middleware/workspace';
@@ -129,6 +130,7 @@ app.post('/api/playground/test', rateLimiter({ prefix: 'playground', windowMs: 6
 // Routes
 app.use('/health', healthRoutes);
 app.use('/api/health', healthRoutes);
+app.use('/mcp', mcpProtocolRouter);
 app.use('/api/auth', authRoutes);
 app.use('/api/public', publicRoutes);
 app.use('/api', platformAccess);
@@ -139,6 +141,7 @@ app.use('/api/conversations', conversationRoutes);
 app.use('/api/conversations', speechRoutes);
 app.use('/api/livekit', livekitRoutes);
 app.use('/api/calcom', calcomRoutes);
+app.use('/api/mcp', mcpKeysRouter);
 app.use('/api/sessions', sessionRoutes);
 app.use('/api/transcripts', transcriptRoutes);
 app.use('/api/tools', toolRoutes);
